@@ -1,86 +1,47 @@
 # CatchPopped
 
 Ideas pop up while walking, showering, or falling asleep — and they disappear just as fast.
-CatchPopped lets you **speak an idea once** and turns the recording into **a one-page proposal document**, entirely **on-device**.
+CatchPopped lets you **say an idea out loud** and turns it into **a one-page document**, entirely **on the phone**.
 
 Team **Mochigalbi Brown** — Seunghyeon Lee, Myeonghak Lee
 
 Writing code lines is assisted by Claude Code.
 
-## How it works
+## What you will see
 
 ```
-Quick launch (Bixby / side key / shortcut / tile)
-  → Record
-  → Denoise
-  → Speech-to-text
-  → Local LLM summary
-  → One-page proposal (view as PDF, share)
+"Hi Bixby, open CatchPopped"  →  recording starts  →  speak  →  Save
+   → denoise → transcribe (Whisper) → document + folder (Gemma)  →  list
 ```
 
-- **No typing**: one voice note is the only input.
-- **Offline**: speech recognition and summarization run on the phone.
-- **Feels like a document app, not a chatbot**: results are stored as documents you can search, edit, and export.
-- **Tackle points**: the generated document highlights weak assumptions so you can push back on them.
+- **No typing.** Opening the app with Bixby goes straight to recording.
+- **Offline.** Speech recognition and writing run on the phone; nothing is sent anywhere.
+- **Short notes add up.** Notes are sorted into topic folders; a folder can be combined into one document.
+- **Tackle points.** Each document ends with the weak spots of the idea.
 
-## Tech stack
+## Demo walkthrough
 
-| Area | Choice |
-|---|---|
-| Language / UI | Kotlin, Jetpack Compose (Material 3) |
-| Architecture | MVVM, single `app` module |
-| Storage | Room, app-internal files (audio, documents) |
-| Background | Foreground service (recording), WorkManager (processing) |
-| Denoising | Platform `NoiseSuppressor` + high-pass filter (RNNoise as an option) |
-| Speech-to-text | Android `SpeechRecognizer` and whisper.cpp — both implemented and compared |
-| Local LLM | Lightest model that works on the target device (MediaPipe LLM Inference + small Gemma, llama.cpp as fallback) |
-| Export | Markdown → `PdfDocument` PDF, share intent |
+1. **Open with Bixby**: "Hi Bixby, open CatchPopped" (unlock if asked). The record screen opens and recording starts.
+   Opening from the app icon shows the list instead.
+2. **Speak in English**, then tap **Save**. The idea appears in the list as *processing*; a "Processing ideas" notification stays while it works. You can leave the app or turn off the screen.
+3. **Wait for the result**: transcription takes about three times the recording length on a Galaxy S21, then the document is written.
+4. **Open the idea**:
+   - **Document** tab (bottom): the generated one-page document, with the model and time taken.
+   - **Transcript** tab: what Whisper heard, with the engine, input (denoised) and time taken.
+   - **⋯ menu**: play the original or denoised recording, retranscribe, rewrite, edit, move to another folder, delete.
+5. **Combine short notes**: in the list, each folder has **Combine**; it writes one document from all notes in that folder. **⋯ → Combine all into one document** uses every note.
+6. **Other ways in**:
+   - Long-press the app icon → **Record**.
+   - Quick settings tile **CatchPopped record** (add it from the quick panel's edit screen).
+   - **⋯ → Import audio file** to process an existing recording (wav, m4a, mp3, …).
 
-Target device: Samsung Galaxy S21.
+Document format: `# Title`, One-liner, Problem, Idea, How, Impact, Next steps, Tackle points.
 
-## Output format
+## Setup
 
-```
-# Title
-## One-liner
-## Problem
-## Idea
-## How
-## Impact
-## Next steps
-## Tackle points
-```
+### Build
 
-Body text is Korean; key terms are kept in English.
-
-## Screens
-
-- **Library**: list of ideas, search, record button
-- **Record**: timer, input level, stop / cancel
-- **Document**: rendered proposal, transcript, audio; edit, regenerate, PDF / share
-- **Settings**: app language, STT engine, denoising, model files
-
-## Roadmap
-
-- [x] Proposal (Oct 19)
-- [x] P0 Project skeleton: navigation, database, theme
-- [ ] P1 Recording (foreground service, WAV) + denoising
-- [ ] P2 Speech-to-text: SpeechRecognizer, whisper.cpp
-- [ ] P3 Local LLM summary + processing pipeline
-- [ ] Mid-term presentation (Nov 23 / 25)
-- [ ] P4 Document UI, tackle points, PDF export, STT / model comparison
-- [ ] P5 Quick launch: shortcut, tile, side key, Bixby; app language setting
-- [ ] P6 Polish, demo, report
-- [ ] Final presentation + live demo (Dec 21 / 23)
-
-Details on implementation: [IMPLEMENTATION.md](docs/IMPLEMENTATION.md)
-Future work: merging related ideas into one document.
-
-## Build
-
-whisper.cpp is a git submodule in `third_party/whisper.cpp`; the repository only records which version to use.
-
-Clone with the submodule:
+whisper.cpp is a git submodule in `third_party/whisper.cpp`. Clone with it:
 
 ```
 git clone --recurse-submodules --shallow-submodules <repository URL>
@@ -95,9 +56,20 @@ git submodule update --init --depth 1
 If the shallow fetch fails, run it without `--depth 1`.
 
 Requirements: Android Studio with **NDK 30.0.16248370** and **CMake 4.1.2** (Settings → Android SDK → SDK Tools).
-Open the project and run the `app` configuration. The first build compiles whisper.cpp and takes a few minutes.
+Open the project and run the `app` configuration on an arm64 phone. The first build compiles whisper.cpp and takes a few minutes.
 
-Model files are not included in the repository. Put them in the phone's Download folder and import them from the Settings screen:
+### Models
+
+Model files are not in the repository. Download them to the phone's Download folder, then in the app open **⋯ → Settings** and use **+ Import**:
 
 - Whisper: `ggml-large-v3-turbo-q5_0.bin` ([ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp))
-- Document LLM: `Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task` ([litert-community/Gemma3-1B-IT](https://huggingface.co/litert-community/Gemma3-1B-IT), license agreement required)
+- Document: `Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task` ([litert-community/Gemma3-1B-IT](https://huggingface.co/litert-community/Gemma3-1B-IT), license agreement required)
+
+### Test recordings without speaking
+
+Copy an audio file into the app's `files/inbox` folder with Android Studio's **Device Explorer**
+(`data/data/com.mochigalbi.catchpopped/files/inbox`), then bring the app to the front. Each file is imported and processed like a new recording.
+
+## More
+
+- [Implementation notes](docs/IMPLEMENTATION.md): design decisions, status, problems solved
