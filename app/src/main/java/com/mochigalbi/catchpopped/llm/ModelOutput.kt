@@ -6,9 +6,9 @@ object ModelOutput {
     fun clean(answer: String): String {
         var text = answer.trim()
 
-        // Some answers come out as an escaped string: "\n" written as two characters.
-        val escaped = Regex("""\\n""").findAll(text).count()
-        if (escaped > 0 && escaped >= text.count { it == '\n' }) {
+        // Small models write some or all line breaks as the two characters "\n". A document
+        // never needs that literal text, so every occurrence becomes a real line break.
+        if (text.contains("\\n")) {
             text = text
                 .replace("\\r\\n", "\n")
                 .replace("\\n", "\n")
@@ -49,9 +49,19 @@ object ModelOutput {
         return folders.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
     }
 
-    /** Document title without a copied placeholder: `# (title) Noise tool` → `Noise tool`. */
-    fun title(heading: String): String =
-        heading.replace(Regex("^\\s*(\\(title\\)|title\\s*:)\\s*", RegexOption.IGNORE_CASE), "").trim()
+    /** Turns a title answer such as `Title: "Noise tool".` into `Noise tool`, or null if empty. */
+    fun titleText(answer: String): String? {
+        var title = clean(answer).lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+            ?: return null
+        if (title.contains(':') && title.substringBefore(':').length <= 12) title = title.substringAfter(':')
+        title = title.trim().trim('"', '\'', '*', '#', '.', '`', ' ')
+            .replace(Regex("\\s+"), " ")
+            .take(MAX_TITLE_CHARS)
+            .trim()
+        return title.ifEmpty { null }
+    }
+
+    private const val MAX_TITLE_CHARS = 60
 
     private const val MAX_FOLDER_WORDS = 4
     private const val MAX_FOLDER_CHARS = 24

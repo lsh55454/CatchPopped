@@ -6,10 +6,14 @@ import java.util.Locale
 
 object Prompts {
 
+    /**
+     * A template to fill, not prose: the 1B model kept the headings only with this form.
+     * The title is asked for separately ([title]) and added by the app.
+     */
     private val FORMAT = """
         Write in the same language as the notes, and keep key terms in English.
         Output only the Markdown document. Do not wrap it in a code block (```) or quotes. Start each item with "- ".
-        Start with "# " and a short title that names the idea. Then use these headings:
+        Use these headings:
 
         ## One-liner
         ## Problem
@@ -47,6 +51,11 @@ object Prompts {
     fun merge(notes: List<Note>): String =
         MERGE_INSTRUCTIONS + "\n" + FORMAT + "\n" + DATA_RULE + "\n\n" +
             tagged("notes", notesText(notes))
+
+    /** Asks for a short title of the idea in [text]. */
+    fun title(text: String): String =
+        "Write a title of 3 to 6 words for the idea below. Answer with the title only.\n" +
+            DATA_RULE + "\n\n" + tagged("note", text)
 
     /** Asks for the folder (topic) of one note, preferring an existing folder. */
     fun folder(text: String, folders: List<String>): String {

@@ -1,7 +1,5 @@
 package com.mochigalbi.catchpopped.data
 
-import com.mochigalbi.catchpopped.llm.ModelOutput
-
 enum class IdeaStatus { DONE, PROCESSING, FAILED }
 
 data class Idea(
@@ -27,15 +25,15 @@ data class Idea(
 ) {
     val isMerged: Boolean get() = sourceIds.isNotEmpty()
 
-    /** Document heading if there is one, otherwise the start of the transcript. */
+    /** The title line the app puts first in a document, otherwise the start of the transcript. */
     val title: String
         get() {
             val heading = documentMd
-                ?.let { ModelOutput.clean(it) }
                 ?.lineSequence()
-                ?.firstOrNull { it.startsWith("# ") }
+                ?.firstOrNull()
+                ?.takeIf { it.startsWith("# ") }
                 ?.removePrefix("# ")
-                ?.let { ModelOutput.title(it) }
+                ?.trim()
             if (!heading.isNullOrEmpty()) return heading
             if (isMerged) return "${sourceIds.size} ideas combined"
 

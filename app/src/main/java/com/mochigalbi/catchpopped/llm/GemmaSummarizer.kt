@@ -32,10 +32,21 @@ class GemmaSummarizer(
             if (size + answerTokens > maxTokens) {
                 throw SummaryException("The transcript is too long (prompt ${size} tokens, limit ${maxTokens - answerTokens}).")
             }
-            // Same model load as the document, so sorting costs one short extra answer.
+            // Same model load as the document, so title and folder cost two short answers.
             val folder = folders?.let { pickFolder(llm, transcript, it) }
-            Summary(generate(llm, prompt), folder)
+            Summary(withTitle(llm, transcript, generate(llm, prompt)), folder)
         }
+    }
+
+    /**
+     * The 1B model often skips or garbles the title line of the document template, so the
+     * title is asked for separately and put in front by the app.
+     */
+    private fun withTitle(llm: LlmInference, text: String, document: String): String {
+        val prompt = Prompts.title(text.take(FOLDER_INPUT_CHARS))
+        val answer = runCatching { llm.generateResponse(gemmaTurn(prompt)) }.getOrNull()
+        val title = answer?.let { ModelOutput.titleText(it) } ?: return document
+        return "# $title\n" + document
     }
 
     override suspend fun classify(notes: List<Note>, folders: List<String>): Map<Long, String> =
@@ -69,7 +80,8 @@ class GemmaSummarizer(
             }
             if (used.isEmpty()) throw SummaryException("Even the latest note alone is over the limit.")
             val ordered = used.sortedBy { it.createdAt }
-            MergeResult(generate(llm, Prompts.merge(ordered)), ordered)
+            val document = generate(llm, Prompts.merge(ordered))
+            MergeResult(withTitle(llm, Prompts.notesText(ordered), document), ordered)
         }
     }
 
@@ -122,9 +134,8 @@ class GemmaSummarizer(
     private companion object {
         val BACKEND = LlmInference.Backend.GPU
 
-        /** The start of a note is enough to tell its topic. */
-        const val FOLDER_INPUT_CHARS = 1500
-    }
+        /** The start of a note is enough to tell its topic or title. */
+        const val FOLDER_INPUT_CHARS = 1500    }
 
     /** Gemma 2/3 chat template for a single user turn. */
     private fun gemmaTurn(prompt: String): String =

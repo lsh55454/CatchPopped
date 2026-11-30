@@ -21,8 +21,8 @@ import com.mochigalbi.catchpopped.llm.ModelOutput
 
 /**
  * Renders the small Markdown subset the document prompt asks for: `##` headings,
- * `-`/`*` bullets (indented ones nested), paragraphs and **bold**. The `#` title is
- * skipped because the screen already shows it.
+ * `-`/`*` bullets (indented ones nested), paragraphs and **bold**. The first `#` line is
+ * the title and is skipped because the screen already shows it.
  */
 @Composable
 fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
@@ -30,11 +30,17 @@ fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
     val lines = remember(markdown) { ModelOutput.clean(markdown).lines() }
     Column(modifier = modifier) {
         var first = true
+        var titleSkipped = false
         for (raw in lines) {
             val line = raw.trimEnd()
             val trimmed = line.trimStart()
             when {
-                trimmed.isEmpty() || trimmed.startsWith("# ") -> continue
+                trimmed.isEmpty() -> continue
+                // Only the first "# " line is the title (shown above); later ones are headings.
+                trimmed.startsWith("# ") && !titleSkipped -> {
+                    titleSkipped = true
+                    continue
+                }
                 trimmed.startsWith("#") -> {
                     if (!first) Spacer(modifier = Modifier.height(16.dp))
                     Text(
@@ -49,7 +55,7 @@ fun MarkdownText(markdown: String, modifier: Modifier = Modifier) {
                     val depth = (line.length - trimmed.length) / 2
                     Row(modifier = Modifier.padding(start = (depth * 16).dp, bottom = 2.dp)) {
                         Text(text = "•", modifier = Modifier.width(16.dp))
-                        Text(text = inline(trimmed.drop(2)), style = MaterialTheme.typography.bodyLarge)
+                        Text(text = inline(trimmed.drop(2).trim()), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
                 else -> Text(
