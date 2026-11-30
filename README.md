@@ -78,5 +78,26 @@ Future work: merging related ideas into one document.
 
 ## Build
 
-Open the project in Android Studio and run the `app` configuration.
-Model files are not included in the repository; import them from the Settings screen on the device.
+whisper.cpp is a git submodule in `third_party/whisper.cpp`; the repository only records which version to use.
+
+Clone with the submodule:
+
+```
+git clone --recurse-submodules --shallow-submodules <repository URL>
+```
+
+Already cloned, or after a pull that moved the submodule:
+
+```
+git submodule update --init --depth 1
+```
+
+If the shallow fetch fails, run it without `--depth 1`.
+
+Requirements: Android Studio with **NDK 30.0.16248370** and **CMake 4.1.2** (Settings → Android SDK → SDK Tools).
+Open the project and run the `app` configuration. The first build compiles whisper.cpp and takes a few minutes.
+
+Model files are not included in the repository. Put them in the phone's Download folder and import them from the Settings screen:
+
+- Whisper: `ggml-large-v3-turbo-q5_0.bin` ([ggerganov/whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp))
+- Document LLM: `Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task` ([litert-community/Gemma3-1B-IT](https://huggingface.co/litert-community/Gemma3-1B-IT), license agreement required)
