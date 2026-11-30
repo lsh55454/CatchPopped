@@ -66,6 +66,18 @@ class AppSettings private constructor(private val prefs: SharedPreferences) {
     )
     val recordMode: StateFlow<RecordMode> = _recordMode.asStateFlow()
 
+    /** Opening the app through Bixby goes straight to recording; the app icon still shows the list. */
+    private val _bixbyRecord = MutableStateFlow(prefs.getBoolean(KEY_BIXBY_RECORD, true))
+    val bixbyRecord: StateFlow<Boolean> = _bixbyRecord.asStateFlow()
+
+    fun setBixbyRecord(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIXBY_RECORD, enabled).apply()
+        _bixbyRecord.value = enabled
+    }
+
+    /** Package that last opened the app, shown in the settings to check the Bixby rule. Not saved. */
+    val lastLaunchSource = MutableStateFlow<String?>(null)
+
     private val _denoise = MutableStateFlow(prefs.getBoolean(KEY_DENOISE, true))
     val denoise: StateFlow<Boolean> = _denoise.asStateFlow()
 
@@ -82,6 +94,7 @@ class AppSettings private constructor(private val prefs: SharedPreferences) {
     companion object {
         private const val KEY_RECORD_MODE = "record_mode"
         private const val KEY_DENOISE = "denoise"
+        private const val KEY_BIXBY_RECORD = "bixby_record"
         private const val KEY_STT_ENGINE = "stt_engine"
         private const val KEY_WHISPER_MODEL = "whisper_model"
         private const val KEY_WHISPER_LANGUAGE = "whisper_language"

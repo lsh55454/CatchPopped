@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">CatchPopped</string>
+    <string name="shortcut_record">녹음</string>
+    <string name="tile_record">CatchPopped 녹음</string>
 </resources>

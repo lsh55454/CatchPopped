@@ -1,6 +1,9 @@
 package com.mochigalbi.catchpopped.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -11,9 +14,14 @@ import com.mochigalbi.catchpopped.ui.detail.DetailScreen
 import com.mochigalbi.catchpopped.ui.home.HomeScreen
 import com.mochigalbi.catchpopped.ui.record.RecordScreen
 import com.mochigalbi.catchpopped.ui.settings.SettingsScreen
+import kotlinx.coroutines.flow.StateFlow
 
+/** [recordRequests] goes up by one for every quick launch; each change opens the recorder. */
 @Composable
-fun AppNavHost(navController: NavHostController = rememberNavController()) {
+fun AppNavHost(
+    recordRequests: StateFlow<Int>,
+    navController: NavHostController = rememberNavController(),
+) {
     NavHost(navController = navController, startDestination = "home") {
         composable("home") {
             HomeScreen(
@@ -37,5 +45,11 @@ fun AppNavHost(navController: NavHostController = rememberNavController()) {
         composable("settings") {
             SettingsScreen(onBack = { navController.popBackStack() })
         }
+    }
+
+    // After NavHost, so the navigation graph is set before the first navigate call.
+    val request by recordRequests.collectAsState()
+    LaunchedEffect(request) {
+        if (request > 0) navController.navigate("record") { launchSingleTop = true }
     }
 }

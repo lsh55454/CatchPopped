@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon → "녹음" opens the record screen directly. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_mic"
+        android:shortcutId="record"
+        android:shortcutShortLabel="@string/shortcut_record">
+        <intent
+            android:action="com.mochigalbi.catchpopped.action.RECORD"
+            android:targetClass="com.mochigalbi.catchpopped.MainActivity"
+            android:targetPackage="com.mochigalbi.catchpopped" />
+    </shortcut>
+</shortcuts>

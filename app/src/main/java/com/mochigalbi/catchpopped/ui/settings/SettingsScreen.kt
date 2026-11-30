@@ -49,6 +49,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     val whisperModel by settings.whisperModel.collectAsState()
     val language by settings.whisperLanguage.collectAsState()
     val llmModel by settings.llmModel.collectAsState()
+    val bixbyRecord by settings.bixbyRecord.collectAsState()
+    val lastLaunchSource by settings.lastLaunchSource.collectAsState()
 
     Column(
         modifier = Modifier
@@ -62,18 +64,11 @@ fun SettingsScreen(onBack: () -> Unit) {
         Section("녹음")
         Choice("실시간", mode == RecordMode.LIVE) { settings.setRecordMode(RecordMode.LIVE) }
         Choice("파일", mode == RecordMode.FILE) { settings.setRecordMode(RecordMode.FILE) }
+        Toggle("빅스비로 열면 바로 녹음", bixbyRecord) { settings.setBixbyRecord(it) }
 
         // Denoising and the engine choice only apply to file recordings.
         if (mode == RecordMode.FILE) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = "디노이즈", modifier = Modifier.weight(1f))
-                Switch(checked = denoise, onCheckedChange = { settings.setDenoise(it) })
-            }
+            Toggle("디노이즈", denoise) { settings.setDenoise(it) }
 
             Section("받아쓰기")
             Choice("시스템", engine == SttEngine.SYSTEM) { settings.setSttEngine(SttEngine.SYSTEM) }
@@ -92,6 +87,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         Section("문서 생성")
         Choice("사용 안 함", llmModel == null) { settings.setLlmModel(null) }
         ModelPicker(ModelKind.LLM, llmModel) { settings.setLlmModel(it) }
+
+        Spacer(modifier = Modifier.height(24.dp))
+        Note("마지막 실행 경로: ${lastLaunchSource ?: "-"}")
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
@@ -161,6 +159,19 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
         RadioButton(selected = selected, onClick = null)
         Spacer(modifier = Modifier.width(12.dp))
         Text(text = label)
+    }
+}
+
+@Composable
+private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = label, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
