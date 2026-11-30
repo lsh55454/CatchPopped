@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -136,12 +137,6 @@ private fun LiveRecording(onDone: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (committed.isEmpty() && partial.isEmpty() && error == null) {
-                Text(
-                    text = "떠오른 생각을 말해 보세요.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
 
         val message = error
@@ -229,11 +224,6 @@ private fun FileRecording(onDone: () -> Unit) {
                 text = "마이크를 열지 못했습니다. 다른 앱이 마이크를 쓰고 있는지 확인해 주세요.",
                 color = MaterialTheme.colorScheme.error,
             )
-        } else {
-            Text(
-                text = "파일로 녹음하고 있습니다.\n저장하면 받아쓰기가 시작되고, 끝나면 목록에 표시됩니다.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -274,8 +264,12 @@ private fun RecordLayout(
         )
 
         Spacer(modifier = Modifier.height(16.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onCancel) { Text("취소") }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onCancel) { Text("취소") }
+            Spacer(modifier = Modifier.weight(1f))
             Button(enabled = canSave, onClick = onSave) { Text("저장") }
         }
     }
