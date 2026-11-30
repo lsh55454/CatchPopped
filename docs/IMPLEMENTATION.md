@@ -58,7 +58,7 @@ Bixby / 바로가기 / 타일 → 녹음 → 디노이즈 → 무음 분할 → 
 |---|---|
 | 아이콘 길게 누르기 → Record | App Shortcut ✅ |
 | 빠른 설정 타일 | `RecordTileService` ✅ (잠겨 있으면 잠금 해제 후) |
-| "빅스비, CatchPopped 열어줘" | 연 쪽(`getReferrer`)이 `com.android.systemui`이고 action이 없으면 녹음 ✅ (S21 실측). 최근 앱 화면에서 열어도 녹음됨(허용). 아이콘은 런처 + `MAIN`이라 목록 |
+| "Hi, Bixby. Open CatchPopped." | 연 쪽(`getReferrer`)이 `com.android.systemui`이고 action이 없으면 녹음 ✅ (S21 실측). 최근 앱 화면에서 열어도 녹음됨(허용). 아이콘은 런처 + `MAIN`이라 목록 |
 | 딥링크 `catchpopped://record` | 루틴용, 미확인 |
 
 Bixby 캡슐은 만들지 않음 (2026년 Bixby는 음성 비서만 남았고 개발자 문서 갱신이 거의 없음).
