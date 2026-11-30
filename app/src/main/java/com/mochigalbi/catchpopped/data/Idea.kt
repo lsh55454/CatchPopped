@@ -1,5 +1,7 @@
 package com.mochigalbi.catchpopped.data
 
+import com.mochigalbi.catchpopped.llm.ModelOutput
+
 enum class IdeaStatus { DONE, PROCESSING, FAILED }
 
 data class Idea(
@@ -20,6 +22,8 @@ data class Idea(
     val documentSource: String? = null,
     /** For a document merged from other ideas: their ids. Empty for a single recording. */
     val sourceIds: List<Long> = emptyList(),
+    /** Topic folder, set by the model or the user. Null means unsorted. */
+    val folder: String? = null,
 ) {
     val isMerged: Boolean get() = sourceIds.isNotEmpty()
 
@@ -27,18 +31,19 @@ data class Idea(
     val title: String
         get() {
             val heading = documentMd
+                ?.let { ModelOutput.clean(it) }
                 ?.lineSequence()
                 ?.firstOrNull { it.startsWith("# ") }
                 ?.removePrefix("# ")
-                ?.trim()
+                ?.let { ModelOutput.title(it) }
             if (!heading.isNullOrEmpty()) return heading
-            if (isMerged) return "아이디어 ${sourceIds.size}개 모음"
+            if (isMerged) return "${sourceIds.size} ideas combined"
 
             val firstLine = transcript.trim().lineSequence().firstOrNull().orEmpty()
             return when {
-                firstLine.isEmpty() && status == IdeaStatus.PROCESSING -> "받아쓰는 중…"
-                firstLine.isEmpty() && status == IdeaStatus.FAILED -> "받아쓰기 실패"
-                firstLine.isEmpty() -> "(빈 녹음)"
+                firstLine.isEmpty() && status == IdeaStatus.PROCESSING -> "Transcribing…"
+                firstLine.isEmpty() && status == IdeaStatus.FAILED -> "Transcription failed"
+                firstLine.isEmpty() -> "(empty recording)"
                 firstLine.length > 30 -> firstLine.take(30) + "…"
                 else -> firstLine
             }

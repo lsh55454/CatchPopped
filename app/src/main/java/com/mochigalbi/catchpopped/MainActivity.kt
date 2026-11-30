@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.settings.AppSettings
 import com.mochigalbi.catchpopped.ui.navigation.AppNavHost
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Picks up audio files dropped into `files/inbox` while the app was away. */
+    override fun onResume() {
+        super.onResume()
+        IdeaProcessor.get(this).importInbox()
+    }
+
     /** Quick launch while the app is already running (delivered here because of singleTask). */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -49,23 +56,24 @@ class MainActivity : ComponentActivity() {
     /** Shortcut/tile action, `catchpopped://record`, or a launch by Bixby (if enabled). */
     private fun wantsRecording(intent: Intent?): Boolean {
         if (intent == null) return false
+        // The package that opened the app (home screen launcher, Bixby, ...), recorded for
+        // every launch so the settings screen can show what Bixby really sends.
+        val source = referrer?.host
+        val settings = AppSettings.get(this)
+        settings.lastLaunchSource.value = (source ?: "unknown") + " · " + (intent.action ?: "no action")
+
         if (intent.action == ACTION_RECORD) return true
         val data = intent.data
         if (data != null && data.scheme == "catchpopped" && data.host == "record") return true
-        if (intent.action != Intent.ACTION_MAIN || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
-            return false
-        }
-        // The package that opened the app, e.g. the home screen launcher or Bixby.
-        val source = referrer?.host
-        val settings = AppSettings.get(this)
-        settings.lastLaunchSource.value = source ?: "알 수 없음"
-        return settings.bixbyRecord.value && source != null && source.startsWith(BIXBY_PACKAGE_PREFIX)
+        // Measured on the S21: Bixby opens the app as systemui with no action (so does the
+        // recents screen, which is accepted); the app icon is the launcher with ACTION_MAIN.
+        return source == BIXBY_SOURCE && intent.action == null
     }
 
     companion object {
         const val ACTION_RECORD = "com.mochigalbi.catchpopped.action.RECORD"
 
-        /** Unverified guess; check "마지막 실행 경로" in the settings after opening via Bixby. */
-        private const val BIXBY_PACKAGE_PREFIX = "com.samsung.android.bixby"
+        /** What a Bixby launch reports as its referrer ("Last opened by" in the settings). */
+        private const val BIXBY_SOURCE = "com.android.systemui"
     }
 }

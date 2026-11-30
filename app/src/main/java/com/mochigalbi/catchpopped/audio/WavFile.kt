@@ -32,14 +32,14 @@ object WavFile {
     fun sampleRate(file: File): Int {
         val head = ByteArray(HEADER_SIZE)
         file.inputStream().use { input ->
-            if (input.read(head) < HEADER_SIZE) throw IOException("WAV 파일이 너무 짧습니다.")
+            if (input.read(head) < HEADER_SIZE) throw IOException("The WAV file is too short.")
         }
         return ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getInt(24)
     }
 
     fun read(file: File): WavData {
         val bytes = file.readBytes()
-        if (bytes.size < HEADER_SIZE) throw IOException("WAV 파일이 너무 짧습니다.")
+        if (bytes.size < HEADER_SIZE) throw IOException("The WAV file is too short.")
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val sampleRate = buffer.getInt(24)
         val samples = ShortArray((bytes.size - HEADER_SIZE) / 2)

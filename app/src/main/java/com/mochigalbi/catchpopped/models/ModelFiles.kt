@@ -11,8 +11,8 @@ import java.io.IOException
 
 /** Kinds of model files the app can import, by file extension. */
 enum class ModelKind(val extension: String, val description: String) {
-    WHISPER(".bin", "whisper.cpp 모델(.bin)"),
-    LLM(".task", "MediaPipe LLM 모델(.task)"),
+    WHISPER(".bin", "a whisper.cpp model (.bin)"),
+    LLM(".task", "a MediaPipe LLM model (.task)"),
 }
 
 /** Model files kept in the app's private storage (`files/models`). */
@@ -38,14 +38,14 @@ object ModelFiles {
             val resolver = context.contentResolver
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                ?: throw IOException("파일 이름을 읽지 못했습니다.")
-            if (!name.endsWith(kind.extension)) throw IOException("${kind.description}이 아닙니다: $name")
+                ?: throw IOException("Could not read the file name.")
+            if (!name.endsWith(kind.extension)) throw IOException("Not ${kind.description}: $name")
 
             val safeName = name.replace(Regex("[^A-Za-z0-9._-]"), "_")
             val target = File(dir(context), safeName)
             val temp = File(dir(context), "$safeName.part")
             try {
-                val input = resolver.openInputStream(uri) ?: throw IOException("파일을 열지 못했습니다.")
+                val input = resolver.openInputStream(uri) ?: throw IOException("Could not open the file.")
                 input.use {
                     temp.outputStream().use { output ->
                         val buffer = ByteArray(1 shl 20)
@@ -61,7 +61,7 @@ object ModelFiles {
                     }
                 }
                 if (target.exists()) target.delete()
-                if (!temp.renameTo(target)) throw IOException("모델 파일을 저장하지 못했습니다.")
+                if (!temp.renameTo(target)) throw IOException("Could not save the model file.")
                 target
             } finally {
                 if (temp.exists()) temp.delete()

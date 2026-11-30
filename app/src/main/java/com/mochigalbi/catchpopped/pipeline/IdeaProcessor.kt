@@ -1,7 +1,9 @@
 package com.mochigalbi.catchpopped.pipeline
 
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
+import com.mochigalbi.catchpopped.audio.AudioImporter
 import com.mochigalbi.catchpopped.audio.Denoiser
 import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
@@ -11,8 +13,6 @@ import com.mochigalbi.catchpopped.llm.Note
 import com.mochigalbi.catchpopped.llm.Prompts
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.settings.AppSettings
-import com.mochigalbi.catchpopped.settings.SttEngine
-import com.mochigalbi.catchpopped.stt.FileTranscriber
 import com.mochigalbi.catchpopped.stt.Transcriber
 import com.mochigalbi.catchpopped.stt.TranscriptionException
 import com.mochigalbi.catchpopped.stt.WhisperTranscriber
@@ -45,27 +45,99 @@ class IdeaProcessor private constructor(context: Context) {
     val active: StateFlow<Boolean> = _active.asStateFlow()
 
     /**
-     * Transcribes the recording, then writes the document if an LLM is selected.
-     * [useClean] chooses the denoised copy over the original as input to recognition.
+     * Transcribes the recording with Whisper, then writes the document if an LLM is selected.
+     * [useClean] chooses the denoised copy (the default) over the original.
      */
-    fun process(
-        id: Long,
-        useClean: Boolean = settings.denoise.value,
-        engine: SttEngine = settings.sttEngine.value,
-    ) = launchFor(id) {
-        if (transcribe(id, useClean, engine) && settings.llmModel.value != null) writeDocument(id)
+    fun process(id: Long, useClean: Boolean = true) = launchFor(id) {
+        if (transcribe(id, useClean) && settings.llmModel.value != null) writeDocument(id)
     }
 
     /** Writes the document from the current transcript (or, for a merged idea, its sources). */
     fun document(id: Long) = launchFor(id) { writeDocument(id) }
 
+    /** Imports an audio file picked by the user; it is then processed like a recording. */
+    fun importAudio(uri: Uri) {
+        scope.launch { import { target -> AudioImporter.convert(appContext, uri, target) } }
+    }
+
+    private var inboxBusy = false
+
     /**
-     * Creates a new idea that merges every single-recording transcript into one document.
+     * Imports files dropped into `files/inbox` (e.g. with Device Explorer), each like a new
+     * recording. Imported files are removed; unreadable ones are renamed to `*.failed`.
+     */
+    fun importInbox() {
+        if (inboxBusy) return
+        val files = AudioImporter.inbox(appContext).listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(FAILED_SUFFIX) }
+            ?.sortedBy { it.lastModified() }
+            .orEmpty()
+        if (files.isEmpty()) return
+        inboxBusy = true
+        scope.launch {
+            try {
+                for (file in files) {
+                    if (import { target -> AudioImporter.convert(file, target) }) {
+                        file.delete()
+                    } else {
+                        file.renameTo(File(file.parentFile, file.name + FAILED_SUFFIX))
+                    }
+                }
+            } finally {
+                inboxBusy = false
+            }
+        }
+    }
+
+    /**
+     * Adds an idea for an outside audio file, converts the file with [convert] into the
+     * idea's WAV, then processes it. A file that cannot be read leaves a failed idea.
+     */
+    private suspend fun import(convert: (File) -> Long): Boolean {
+        val id = nextId()
+        val target = File(File(appContext.filesDir, "audio"), "$id.raw.wav")
+        repository.add(
+            Idea(id = id, createdAt = id, durationMs = 0, transcript = "", status = IdeaStatus.PROCESSING)
+        )
+        return try {
+            target.parentFile?.mkdirs()
+            val duration = withContext(Dispatchers.IO) { convert(target) }
+            repository.find(id)?.let {
+                repository.update(it.copy(durationMs = duration, audioPath = target.absolutePath))
+            }
+            process(id)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            target.delete()
+            repository.find(id)?.let {
+                repository.update(
+                    it.copy(status = IdeaStatus.FAILED, error = "Could not read this audio file: ${e.message}")
+                )
+            }
+            false
+        }
+    }
+
+    private var lastId = 0L
+
+    /** Ideas are keyed by creation time; imports of several files must not share one. */
+    private fun nextId(): Long {
+        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        return lastId
+    }
+
+    /**
+     * Creates a new idea that merges the single-recording transcripts of one [folder]
+     * (all of them if [folder] is [ALL]; unsorted ones if null) into one document.
      * Returns its id, or null if there is nothing to merge or no LLM is selected.
      */
-    fun documentAll(): Long? {
+    fun documentAll(folder: String? = ALL): Long? {
         if (settings.llmModel.value == null) return null
-        val sources = repository.ideas.value.filter { !it.isMerged && it.transcript.isNotBlank() }
+        val sources = repository.ideas.value.filter {
+            !it.isMerged && it.transcript.isNotBlank() && (folder == ALL || it.folder == folder)
+        }
         if (sources.isEmpty()) return null
         val now = System.currentTimeMillis()
         repository.add(
@@ -76,10 +148,41 @@ class IdeaProcessor private constructor(context: Context) {
                 transcript = "",
                 status = IdeaStatus.PROCESSING,
                 sourceIds = sources.map { it.id },
+                folder = if (folder == ALL) null else folder,
             )
         )
         document(now)
         return now
+    }
+
+    /** Lets the model pick a folder for every single-recording idea, replacing current ones. */
+    fun sortAll() = launchFor(SORT_JOB_ID) {
+        val name = settings.llmModel.value ?: return@launchFor
+        val notes = repository.ideas.value
+            .filter { !it.isMerged && it.transcript.isNotBlank() }
+            .map { Note(it.id, it.createdAt, it.transcript) }
+        if (notes.isEmpty()) return@launchFor
+        _sorting.value = true
+        try {
+            val folders = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
+                .classify(notes, emptyList())
+            for ((ideaId, folder) in folders) {
+                repository.find(ideaId)?.let { repository.update(it.copy(folder = folder)) }
+            }
+        } finally {
+            _sorting.value = false
+        }
+    }
+
+    private val _sorting = MutableStateFlow(false)
+
+    /** True while [sortAll] runs. */
+    val sorting: StateFlow<Boolean> = _sorting.asStateFlow()
+
+    /** Moves an idea to [folder]; null makes it unsorted. */
+    fun moveToFolder(id: Long, folder: String?) {
+        val name = folder?.trim()?.takeIf { it.isNotEmpty() }
+        repository.find(id)?.let { repository.update(it.copy(folder = name)) }
     }
 
     /** Runs [work] for one idea at a time; any failure is stored on the idea. */
@@ -109,11 +212,10 @@ class IdeaProcessor private constructor(context: Context) {
     }
 
     /** Returns true if a non-empty transcript was stored. */
-    private suspend fun transcribe(id: Long, useClean: Boolean, engine: SttEngine): Boolean {
+    private suspend fun transcribe(id: Long, useClean: Boolean): Boolean {
         val idea = repository.find(id) ?: return false
         val rawPath = idea.audioPath ?: return false
         repository.update(idea.copy(status = IdeaStatus.PROCESSING, error = null))
-
         val raw = File(rawPath)
         var source = raw
         var cleanPath = idea.cleanAudioPath
@@ -124,7 +226,7 @@ class IdeaProcessor private constructor(context: Context) {
             cleanPath = clean.absolutePath
         }
 
-        val (transcriber, engineLabel) = transcriberFor(engine)
+        val (transcriber, engineLabel) = whisper()
         val startedAt = SystemClock.elapsedRealtime()
         val text = transcriber.transcribe(source).trim()
         val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
@@ -135,9 +237,9 @@ class IdeaProcessor private constructor(context: Context) {
                 transcript = text,
                 cleanAudioPath = cleanPath,
                 status = if (text.isEmpty()) IdeaStatus.FAILED else IdeaStatus.DONE,
-                error = if (text.isEmpty()) "인식된 내용이 없습니다." else null,
+                error = if (text.isEmpty()) "No speech was recognized." else null,
                 transcriptSource = engineLabel +
-                    (if (useClean) " · 디노이즈" else " · 원본") + " · ${seconds}초",
+                    (if (useClean) " · denoised" else " · original") + " · ${seconds}s",
             )
         )
         return text.isNotEmpty()
@@ -146,9 +248,8 @@ class IdeaProcessor private constructor(context: Context) {
     private suspend fun writeDocument(id: Long) {
         val idea = repository.find(id) ?: return
         val name = settings.llmModel.value
-            ?: throw IllegalStateException("설정에서 문서 생성 모델을 선택해 주세요.")
+            ?: throw IllegalStateException("Choose a document model in Settings.")
         repository.update(idea.copy(status = IdeaStatus.PROCESSING, error = null))
-
         val summarizer = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
         val startedAt = SystemClock.elapsedRealtime()
         try {
@@ -164,21 +265,24 @@ class IdeaProcessor private constructor(context: Context) {
                 repository.update(
                     latest.copy(
                         transcript = Prompts.notesText(result.used),
-                        transcriptSource = "메모 ${result.used.size}/${notes.size}개",
+                        transcriptSource = "${result.used.size}/${notes.size} notes",
                         documentMd = result.document,
-                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}s",
                         status = IdeaStatus.DONE,
                         error = null,
                     )
                 )
             } else {
-                val document = summarizer.summarize(idea.transcript)
+                // Only unsorted notes are sorted, so a folder the user chose is kept.
+                val folders = if (idea.folder == null) repository.folders() else null
+                val summary = summarizer.summarize(idea.transcript, folders)
                 val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
                 val latest = repository.find(id) ?: return
                 repository.update(
                     latest.copy(
-                        documentMd = document,
-                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        folder = latest.folder ?: summary.folder,
+                        documentMd = summary.document,
+                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}s",
                         status = IdeaStatus.DONE,
                         error = null,
                     )
@@ -187,23 +291,30 @@ class IdeaProcessor private constructor(context: Context) {
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // Keep the transcript; only the document step failed.
-            throw IllegalStateException("문서 생성 실패: ${e.message}")
+            throw IllegalStateException("Document failed: ${e.message}")
         }
     }
 
-    private fun transcriberFor(engine: SttEngine): Pair<Transcriber, String> = when (engine) {
-        SttEngine.SYSTEM -> FileTranscriber(appContext) to "시스템"
-        SttEngine.WHISPER -> {
-            val name = settings.whisperModel.value
-                ?: throw TranscriptionException("설정에서 Whisper 모델을 선택해 주세요.")
-            WhisperTranscriber(
-                model = File(ModelFiles.dir(appContext), name),
-                language = settings.whisperLanguage.value,
-            ) to "Whisper ${ModelFiles.label(name)}"
-        }
+    private fun whisper(): Pair<Transcriber, String> {
+        val name = settings.whisperModel.value
+            ?: throw TranscriptionException("Choose a Whisper model in Settings.")
+        return WhisperTranscriber(
+            model = File(ModelFiles.dir(appContext), name),
+            // Fixed to English: recordings for the final demo are in English, and a
+            // fixed language is more accurate than auto-detection.
+            language = "en",
+        ) to "Whisper ${ModelFiles.label(name)}"
     }
 
     companion object {
+        /** Folder argument of [documentAll] meaning "every folder". */
+        const val ALL = "\u0000all"
+
+        /** [launchFor] key of [sortAll]; never a real idea id (those are timestamps). */
+        private const val SORT_JOB_ID = -1L
+
+        private const val FAILED_SUFFIX = ".failed"
+
         @Volatile
         private var instance: IdeaProcessor? = null
 

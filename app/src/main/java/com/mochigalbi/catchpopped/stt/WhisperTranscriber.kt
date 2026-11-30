@@ -36,25 +36,25 @@ class WhisperTranscriber(
 
     override suspend fun transcribe(wav: File): String = withContext(Dispatchers.Default) {
         if (!WhisperNative.loaded) {
-            throw TranscriptionException("Whisper 엔진이 이 빌드에 없습니다. (NDK 빌드 필요)")
+            throw TranscriptionException("This build has no Whisper engine (needs the NDK build).")
         }
-        if (!model.isFile) throw TranscriptionException("Whisper 모델 파일이 없습니다: ${model.name}")
+        if (!model.isFile) throw TranscriptionException("Whisper model file not found: ${model.name}")
 
         val audio = WavFile.read(wav)
         if (audio.sampleRate != SAMPLE_RATE) {
-            throw TranscriptionException("Whisper는 16kHz 녹음만 받습니다. (${audio.sampleRate}Hz)")
+            throw TranscriptionException("Whisper needs 16 kHz audio (got ${audio.sampleRate} Hz).")
         }
         val chunks = Chunker.split(audio.samples, audio.sampleRate)
         if (chunks.isEmpty()) return@withContext ""
 
         val handle = WhisperNative.init(model.absolutePath)
-        if (handle == 0L) throw TranscriptionException("Whisper 모델을 불러오지 못했습니다: ${model.name}")
+        if (handle == 0L) throw TranscriptionException("Could not load the Whisper model: ${model.name}")
         try {
             val pieces = mutableListOf<String>()
             for (window in windows(chunks)) {
                 ensureActive()
                 val bytes = WhisperNative.transcribe(handle, join(audio.samples, window), language, threads)
-                    ?: throw TranscriptionException("Whisper 처리 중 오류가 났습니다.")
+                    ?: throw TranscriptionException("Whisper failed while transcribing.")
                 pieces += String(bytes, Charsets.UTF_8).trim()
             }
             pieces.filter { it.isNotEmpty() }.joinToString("\n")

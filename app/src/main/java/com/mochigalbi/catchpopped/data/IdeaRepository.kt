@@ -1,6 +1,7 @@
 package com.mochigalbi.catchpopped.data
 
 import android.content.Context
+import com.mochigalbi.catchpopped.llm.ModelOutput
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,9 @@ class IdeaRepository private constructor(private val file: File) {
     val ideas: StateFlow<List<Idea>> = _ideas.asStateFlow()
 
     fun find(id: Long): Idea? = _ideas.value.firstOrNull { it.id == id }
+
+    /** Folder names in use, in order of first appearance. */
+    fun folders(): List<String> = _ideas.value.mapNotNull { it.folder }.distinct()
 
     @Synchronized
     fun add(idea: Idea): Idea {
@@ -37,6 +41,17 @@ class IdeaRepository private constructor(private val file: File) {
         commit(_ideas.value.filterNot { it.id == id })
         idea?.audioPath?.let { File(it).delete() }
         idea?.cleanAudioPath?.let { File(it).delete() }
+    }
+
+    /** Removes every idea and its audio files. Model files are not touched. */
+    @Synchronized
+    fun deleteAll() {
+        val all = _ideas.value
+        commit(emptyList())
+        for (idea in all) {
+            idea.audioPath?.let { File(it).delete() }
+            idea.cleanAudioPath?.let { File(it).delete() }
+        }
     }
 
     private fun commit(list: List<Idea>) {
@@ -64,12 +79,14 @@ class IdeaRepository private constructor(private val file: File) {
                     audioPath = item.stringOrNull("audioPath"),
                     cleanAudioPath = item.stringOrNull("cleanAudioPath"),
                     status = if (interrupted) IdeaStatus.FAILED else status,
-                    error = if (interrupted) "처리가 중단됐습니다. ⋯ 메뉴에서 다시 시도하세요." else item.stringOrNull("error"),
+                    error = if (interrupted) "Processing was interrupted. Retry from the ⋯ menu." else item.stringOrNull("error"),
                     transcriptSource = item.stringOrNull("transcriptSource"),
                     documentSource = item.stringOrNull("documentSource"),
                     sourceIds = item.optJSONArray("sourceIds")
                         ?.let { ids -> List(ids.length()) { ids.getLong(it) } }
                         ?: emptyList(),
+                    // Re-cleaned on load, so names saved before the cleanup existed are fixed.
+                    folder = item.stringOrNull("folder")?.let { ModelOutput.folderName(it, emptyList()) },
                 )
             }
         } catch (e: Exception) {
@@ -96,6 +113,7 @@ class IdeaRepository private constructor(private val file: File) {
                     .put("transcriptSource", idea.transcriptSource ?: JSONObject.NULL)
                     .put("documentSource", idea.documentSource ?: JSONObject.NULL)
                     .put("sourceIds", JSONArray(idea.sourceIds))
+                    .put("folder", idea.folder ?: JSONObject.NULL)
             )
         }
         // Write to a temp file first so a crash mid-write cannot corrupt the real file.

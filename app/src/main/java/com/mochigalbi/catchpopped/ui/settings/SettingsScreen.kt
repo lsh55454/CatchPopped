@@ -13,12 +13,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,11 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.models.ModelKind
 import com.mochigalbi.catchpopped.settings.AppSettings
-import com.mochigalbi.catchpopped.settings.RecordMode
-import com.mochigalbi.catchpopped.settings.SttEngine
 import com.mochigalbi.catchpopped.stt.WhisperNative
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -43,14 +43,10 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val settings = remember { AppSettings.get(context) }
-    val mode by settings.recordMode.collectAsState()
-    val denoise by settings.denoise.collectAsState()
-    val engine by settings.sttEngine.collectAsState()
     val whisperModel by settings.whisperModel.collectAsState()
-    val language by settings.whisperLanguage.collectAsState()
     val llmModel by settings.llmModel.collectAsState()
-    val bixbyRecord by settings.bixbyRecord.collectAsState()
     val lastLaunchSource by settings.lastLaunchSource.collectAsState()
+    var confirmDeleteAll by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -58,39 +54,41 @@ fun SettingsScreen(onBack: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        TextButton(onClick = onBack) { Text("뒤로") }
-        Text(text = "설정", style = MaterialTheme.typography.headlineSmall)
+        TextButton(onClick = onBack) { Text("Back") }
+        Text(text = "Settings", style = MaterialTheme.typography.headlineSmall)
 
-        Section("녹음")
-        Choice("실시간", mode == RecordMode.LIVE) { settings.setRecordMode(RecordMode.LIVE) }
-        Choice("파일", mode == RecordMode.FILE) { settings.setRecordMode(RecordMode.FILE) }
-        Toggle("빅스비로 열면 바로 녹음", bixbyRecord) { settings.setBixbyRecord(it) }
+        Section("Transcription (Whisper, English)")
+        ModelPicker(ModelKind.WHISPER, whisperModel) { settings.setWhisperModel(it) }
+        if (!WhisperNative.loaded) Note("This build has no Whisper engine.", error = true)
 
-        // Denoising and the engine choice only apply to file recordings.
-        if (mode == RecordMode.FILE) {
-            Toggle("디노이즈", denoise) { settings.setDenoise(it) }
-
-            Section("받아쓰기")
-            Choice("시스템", engine == SttEngine.SYSTEM) { settings.setSttEngine(SttEngine.SYSTEM) }
-            Choice("Whisper", engine == SttEngine.WHISPER) { settings.setSttEngine(SttEngine.WHISPER) }
-            if (engine == SttEngine.WHISPER) {
-                Column(modifier = Modifier.padding(start = 36.dp)) {
-                    ModelPicker(ModelKind.WHISPER, whisperModel) { settings.setWhisperModel(it) }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Choice("한국어", language == "ko") { settings.setWhisperLanguage("ko") }
-                    Choice("자동 감지", language == "auto") { settings.setWhisperLanguage("auto") }
-                    if (!WhisperNative.loaded) Note("Whisper 엔진이 빌드에 없습니다.", error = true)
-                }
-            }
-        }
-
-        Section("문서 생성")
-        Choice("사용 안 함", llmModel == null) { settings.setLlmModel(null) }
+        Section("Document")
         ModelPicker(ModelKind.LLM, llmModel) { settings.setLlmModel(it) }
 
         Spacer(modifier = Modifier.height(24.dp))
-        Note("마지막 실행 경로: ${lastLaunchSource ?: "-"}")
+        Note("Last opened by: ${lastLaunchSource ?: "-"}")
+
         Spacer(modifier = Modifier.height(24.dp))
+        TextButton(onClick = { confirmDeleteAll = true }) {
+            Text("Delete all ideas", color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    if (confirmDeleteAll) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteAll = false },
+            title = { Text("Delete all ideas?") },
+            text = { Text("All transcripts, documents, and recordings will be deleted. Models stay.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    IdeaRepository.get(context).deleteAll()
+                    confirmDeleteAll = false
+                }) { Text("Delete all", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteAll = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 
@@ -109,7 +107,7 @@ private fun ModelPicker(kind: ModelKind, selected: String?, onSelect: (String) -
         scope.launch {
             status = try {
                 val file = ModelFiles.import(context, uri, kind) { copied ->
-                    status = "가져오는 중… ${copied / (1 shl 20)}MB"
+                    status = "Importing… ${copied / (1 shl 20)}MB"
                 }
                 models = ModelFiles.list(context, kind)
                 if (selected == null) onSelect(file.name)
@@ -117,11 +115,16 @@ private fun ModelPicker(kind: ModelKind, selected: String?, onSelect: (String) -
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                "가져오지 못했습니다: ${e.message}"
+                "Import failed: ${e.message}"
             } finally {
                 importing = false
             }
         }
+    }
+
+    // There is no "off": with no choice made yet, the first available model is used.
+    LaunchedEffect(models, selected) {
+        if (models.none { it.name == selected }) models.firstOrNull()?.let { onSelect(it.name) }
     }
 
     for (model in models) {
@@ -131,9 +134,9 @@ private fun ModelPicker(kind: ModelKind, selected: String?, onSelect: (String) -
         ) { onSelect(model.name) }
     }
     TextButton(enabled = !importing, onClick = { picker.launch(arrayOf("*/*")) }) {
-        Text("+ ${kind.extension} 가져오기")
+        Text("+ Import ${kind.extension}")
     }
-    status?.let { Note(it, error = it.startsWith("가져오지")) }
+    status?.let { Note(it, error = it.startsWith("Import failed")) }
 }
 
 @Composable
@@ -162,18 +165,6 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun Toggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text = label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
 
 @Composable
 private fun Note(text: String, error: Boolean = false) {

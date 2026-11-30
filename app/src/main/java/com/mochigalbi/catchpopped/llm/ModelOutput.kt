@@ -28,4 +28,31 @@ object ModelOutput {
         }
         return text.trim()
     }
+
+    /**
+     * Turns a folder answer such as `Folder: "Health apps".` into `Health apps`, reusing the
+     * spelling of an existing folder. Returns null for an empty or "none" answer.
+     */
+    fun folderName(answer: String, folders: List<String>): String? {
+        var name = clean(answer).lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+            ?: return null
+        if (name.contains(':') && name.substringBefore(':').length <= 12) name = name.substringAfter(':')
+        // Letters, digits, spaces, "&" and "-" only; at most a few words.
+        name = name.replace(Regex("[^\\p{L}\\p{N} &-]"), " ")
+            .trim()
+            .split(Regex("\\s+"))
+            .take(MAX_FOLDER_WORDS)
+            .joinToString(" ")
+            .take(MAX_FOLDER_CHARS)
+            .trim()
+        if (name.isEmpty() || name.equals("none", ignoreCase = true)) return null
+        return folders.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
+    }
+
+    /** Document title without a copied placeholder: `# (title) Noise tool` → `Noise tool`. */
+    fun title(heading: String): String =
+        heading.replace(Regex("^\\s*(\\(title\\)|title\\s*:)\\s*", RegexOption.IGNORE_CASE), "").trim()
+
+    private const val MAX_FOLDER_WORDS = 4
+    private const val MAX_FOLDER_CHARS = 24
 }

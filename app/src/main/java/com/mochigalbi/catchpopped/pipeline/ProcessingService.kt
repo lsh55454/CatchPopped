@@ -33,7 +33,7 @@ class ProcessingService : Service() {
         super.onCreate()
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "받아쓰기 진행", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "Processing", NotificationManager.IMPORTANCE_LOW)
         )
     }
 
@@ -75,8 +75,8 @@ class ProcessingService : Service() {
 
     private fun notification() = NotificationCompat.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-        .setContentTitle("아이디어 처리 중")
-        .setContentText("끝나면 목록에 표시됩니다.")
+        .setContentTitle("Processing ideas")
+        .setContentText("Results appear in the list when done.")
         .setOngoing(true)
         .setContentIntent(
             PendingIntent.getActivity(

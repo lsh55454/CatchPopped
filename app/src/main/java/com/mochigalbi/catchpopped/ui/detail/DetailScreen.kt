@@ -64,19 +64,20 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
 
     if (idea == null) {
         Column(modifier = Modifier.padding(20.dp)) {
-            TextButton(onClick = onBack) { Text("뒤로") }
-            Text("아이디어를 찾을 수 없습니다.")
+            TextButton(onClick = onBack) { Text("Back") }
+            Text("Idea not found.")
         }
         return
     }
 
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
-    val formatter = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREAN) }
+    val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH) }
     var showTranscript by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    var moveOpen by remember { mutableStateOf(false) }
 
     // One player at a time; released when leaving the screen.
     val player = remember { arrayOfNulls<MediaPlayer>(1) }
@@ -116,40 +117,41 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("뒤로") }
+            TextButton(onClick = onBack) { Text("Back") }
             Spacer(modifier = Modifier.weight(1f))
-            if (playing != 0) TextButton(onClick = stopPlayback) { Text("재생 정지") }
+            if (playing != 0) TextButton(onClick = stopPlayback) { Text("Stop playback") }
             Box {
                 TextButton(onClick = { menuOpen = true }) {
                     Text("⋯", style = MaterialTheme.typography.titleLarge)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     val act: (() -> Unit) -> () -> Unit = { action -> { menuOpen = false; action() } }
-                    MenuEntry("편집", enabled = !processing, onClick = act {
+                    MenuEntry("Edit", enabled = !processing, onClick = act {
                         draft = idea.documentMd.orEmpty()
                         editing = true
                         showTranscript = false
                     })
                     MenuEntry(
-                        if (idea.documentMd == null) "문서 만들기" else "문서 다시 만들기",
+                        if (idea.documentMd == null) "Write document" else "Rewrite document",
                         enabled = canDocument,
                         onClick = act { processor.document(idea.id) },
                     )
                     if (rawPath != null) {
                         HorizontalDivider()
-                        MenuEntry("원본 재생", onClick = act { play(rawPath, 1) })
+                        val length = clock(idea.durationMs)
+                        MenuEntry("Play original ($length)", onClick = act { play(rawPath, 1) })
                         if (cleanPath != null) {
-                            MenuEntry("디노이즈 재생", onClick = act { play(cleanPath, 2) })
+                            MenuEntry("Play denoised ($length)", onClick = act { play(cleanPath, 2) })
                         }
-                        MenuEntry("원본으로 다시 받아쓰기", enabled = !processing, onClick = act {
+                        MenuEntry("Retranscribe original", enabled = !processing, onClick = act {
                             processor.process(idea.id, useClean = false)
                         })
-                        MenuEntry("디노이즈로 다시 받아쓰기", enabled = !processing, onClick = act {
+                        MenuEntry("Retranscribe denoised", enabled = !processing, onClick = act {
                             processor.process(idea.id, useClean = true)
                         })
                     }
                     HorizontalDivider()
-                    MenuEntry("프롬프트 복사", enabled = idea.transcript.isNotBlank(), onClick = act {
+                    MenuEntry("Copy prompt", enabled = idea.transcript.isNotBlank(), onClick = act {
                         val prompt = if (idea.isMerged) {
                             Prompts.merge(
                                 idea.sourceIds
@@ -162,14 +164,15 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                         }
                         clipboard.setPrimaryClip(ClipData.newPlainText("CatchPopped prompt", prompt))
                     })
-                    MenuEntry("삭제", danger = true, onClick = act { confirmDelete = true })
+                    MenuEntry("Move to folder", onClick = act { moveOpen = true })
+                    MenuEntry("Delete", danger = true, onClick = act { confirmDelete = true })
                 }
             }
         }
 
         Text(text = idea.title, style = MaterialTheme.typography.headlineSmall)
         Text(
-            text = formatter.format(Date(idea.createdAt)) + " · " + (idea.durationMs / 1000) + "초",
+            text = formatter.format(Date(idea.createdAt)),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -196,14 +199,14 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { editing = false }) { Text("취소") }
+                    TextButton(onClick = { editing = false }) { Text("Cancel") }
                     TextButton(onClick = {
                         val clip = clipboard.primaryClip
                         if (clip != null && clip.itemCount > 0) {
                             val pasted = clip.getItemAt(0).coerceToText(context)?.toString()
                             if (!pasted.isNullOrEmpty()) draft = pasted
                         }
-                    }) { Text("붙여넣기") }
+                    }) { Text("Paste") }
                     Spacer(modifier = Modifier.weight(1f))
                     Button(onClick = {
                         // A hand-edited document no longer matches the model label.
@@ -211,7 +214,7 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                             idea.copy(documentMd = draft.ifBlank { null }, documentSource = null)
                         )
                         editing = false
-                    }) { Text("저장") }
+                    }) { Text("Save") }
                 }
             }
             else -> {
@@ -222,9 +225,9 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                         Caption(idea.documentSource)
                     }
                     processing -> Unit
-                    canDocument -> Button(onClick = { processor.document(idea.id) }) { Text("문서 만들기") }
+                    canDocument -> Button(onClick = { processor.document(idea.id) }) { Text("Write document") }
                     else -> Hint(
-                        if (llmModel == null) "설정에서 문서 생성 모델을 고르세요." else "전사본이 없습니다."
+                        if (llmModel == null) "Choose a document model in Settings." else "No transcript."
                     )
                 }
             }
@@ -235,30 +238,42 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
     // Fixed at the bottom, within reach of the thumb.
     HorizontalDivider()
     Row(modifier = Modifier.fillMaxWidth()) {
-        BottomTab("문서", selected = !showTranscript, modifier = Modifier.weight(1f)) {
+        BottomTab("Document", selected = !showTranscript, modifier = Modifier.weight(1f)) {
             showTranscript = false
         }
-        BottomTab("전사본", selected = showTranscript, modifier = Modifier.weight(1f)) {
+        BottomTab("Transcript", selected = showTranscript, modifier = Modifier.weight(1f)) {
             showTranscript = true
         }
     }
     }
 
+    if (moveOpen) {
+        MoveDialog(
+            current = idea.folder,
+            folders = ideas.mapNotNull { it.folder }.distinct(),
+            onMove = { folder ->
+                processor.moveToFolder(idea.id, folder)
+                moveOpen = false
+            },
+            onDismiss = { moveOpen = false },
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("삭제할까요?") },
-            text = { Text("전사본, 문서, 녹음 파일이 지워집니다.") },
+            title = { Text("Delete this idea?") },
+            text = { Text("The transcript, document, and recording will be deleted.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
                     stopPlayback()
                     onBack()
                     repository.delete(idea.id)
-                }) { Text("삭제") }
+                }) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("취소") }
+                TextButton(onClick = { confirmDelete = false }) { Text("Cancel") }
             },
         )
     }
@@ -272,7 +287,7 @@ private fun TranscriptBody(idea: Idea, processing: Boolean) {
         }
         Caption(idea.transcriptSource)
     } else if (!processing) {
-        Hint("전사본이 없습니다.")
+        Hint("No transcript.")
     }
 }
 
@@ -323,6 +338,54 @@ private fun Caption(text: String?) {
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/** Pick an existing folder, "Unsorted", or type a new name. */
+@Composable
+private fun MoveDialog(
+    current: String?,
+    folders: List<String>,
+    onMove: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Move to folder") },
+        text = {
+            Column {
+                for (folder in folders) {
+                    TextButton(onClick = { onMove(folder) }, enabled = folder != current) {
+                        Text(folder)
+                    }
+                }
+                TextButton(onClick = { onMove(null) }, enabled = current != null) {
+                    Text("Unsorted")
+                }
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it.take(24) },
+                    singleLine = true,
+                    placeholder = { Text("New folder") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onMove(newName) }, enabled = newName.isNotBlank()) {
+                Text("Move")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+/** 42_000 ms → "0:42". */
+private fun clock(ms: Long): String {
+    val seconds = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 @Composable

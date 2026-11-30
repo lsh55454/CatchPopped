@@ -24,20 +24,41 @@ class GemmaSummarizer(
     /** Tokens kept free for the answer. */
     private val answerTokens = 900
 
-    override suspend fun summarize(transcript: String): String {
-        if (transcript.isBlank()) throw SummaryException("전사본이 비어 있습니다.")
+    override suspend fun summarize(transcript: String, folders: List<String>?): Summary {
+        if (transcript.isBlank()) throw SummaryException("The transcript is empty.")
         return withModel { llm ->
             val prompt = Prompts.document(transcript)
             val size = tokens(llm, prompt)
             if (size + answerTokens > maxTokens) {
-                throw SummaryException("전사본이 너무 깁니다. (프롬프트 ${size}토큰, 한도 ${maxTokens - answerTokens})")
+                throw SummaryException("The transcript is too long (prompt ${size} tokens, limit ${maxTokens - answerTokens}).")
             }
-            generate(llm, prompt)
+            // Same model load as the document, so sorting costs one short extra answer.
+            val folder = folders?.let { pickFolder(llm, transcript, it) }
+            Summary(generate(llm, prompt), folder)
         }
     }
 
+    override suspend fun classify(notes: List<Note>, folders: List<String>): Map<Long, String> =
+        withModel { llm ->
+            val known = folders.toMutableList()
+            val result = mutableMapOf<Long, String>()
+            for (note in notes.sortedBy { it.createdAt }) {
+                val folder = pickFolder(llm, note.text, known) ?: continue
+                result[note.id] = folder
+                if (known.none { it.equals(folder, ignoreCase = true) }) known += folder
+            }
+            result
+        }
+
+    /** A failed or unusable answer leaves the note unsorted instead of failing the document. */
+    private fun pickFolder(llm: LlmInference, text: String, folders: List<String>): String? {
+        val prompt = Prompts.folder(text.take(FOLDER_INPUT_CHARS), folders)
+        val answer = runCatching { llm.generateResponse(gemmaTurn(prompt)) }.getOrNull() ?: return null
+        return ModelOutput.folderName(answer, folders)
+    }
+
     override suspend fun merge(notes: List<Note>): MergeResult {
-        if (notes.isEmpty()) throw SummaryException("합칠 전사본이 없습니다.")
+        if (notes.isEmpty()) throw SummaryException("There are no transcripts to combine.")
         return withModel { llm ->
             // Newest first, as many as fit; the prompt lists them oldest first.
             val used = mutableListOf<Note>()
@@ -46,7 +67,7 @@ class GemmaSummarizer(
                 if (tokens(llm, Prompts.merge(candidate)) + answerTokens > maxTokens) break
                 used += note
             }
-            if (used.isEmpty()) throw SummaryException("가장 최근 메모 하나도 한도를 넘습니다.")
+            if (used.isEmpty()) throw SummaryException("Even the latest note alone is over the limit.")
             val ordered = used.sortedBy { it.createdAt }
             MergeResult(generate(llm, Prompts.merge(ordered)), ordered)
         }
@@ -57,19 +78,19 @@ class GemmaSummarizer(
         private set
 
     private suspend fun <T> withModel(block: (LlmInference) -> T): T = withContext(Dispatchers.Default) {
-        if (!model.isFile) throw SummaryException("LLM 모델 파일이 없습니다: ${model.name}")
+        if (!model.isFile) throw SummaryException("LLM model file not found: ${model.name}")
         // GPU only while testing, so failures are visible. Set BACKEND to CPU to undo.
         val llm = try {
             load(BACKEND).also { backendUsed = BACKEND.name }
         } catch (e: Exception) {
-            throw SummaryException("LLM 모델을 ${BACKEND.name}로 불러오지 못했습니다: ${e.message}")
+            throw SummaryException("Could not load the LLM on ${BACKEND.name}: ${e.message}")
         }
         try {
             block(llm)
         } catch (e: SummaryException) {
             throw e
         } catch (e: Exception) {
-            throw SummaryException("문서 생성 중 오류: ${e.message}")
+            throw SummaryException("Error while writing the document: ${e.message}")
         } finally {
             llm.close()
         }
@@ -94,12 +115,15 @@ class GemmaSummarizer(
         // answer suggests a doubled template, so the plain prompt is tried once.
         var answer = llm.generateResponse(gemmaTurn(prompt)).trim()
         if (answer.isEmpty()) answer = llm.generateResponse(prompt).trim()
-        if (answer.isEmpty()) throw SummaryException("모델이 빈 답을 냈습니다.")
+        if (answer.isEmpty()) throw SummaryException("The model returned an empty answer.")
         return ModelOutput.clean(answer)
     }
 
     private companion object {
         val BACKEND = LlmInference.Backend.GPU
+
+        /** The start of a note is enough to tell its topic. */
+        const val FOLDER_INPUT_CHARS = 1500
     }
 
     /** Gemma 2/3 chat template for a single user turn. */

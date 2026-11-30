@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
-import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -46,105 +45,14 @@ import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.recording.WavRecorder
-import com.mochigalbi.catchpopped.settings.AppSettings
-import com.mochigalbi.catchpopped.settings.RecordMode
-import com.mochigalbi.catchpopped.stt.SpeechTranscriber
 import kotlinx.coroutines.delay
 import java.io.File
 
 @Composable
 fun RecordScreen(onDone: () -> Unit) {
-    val context = LocalContext.current
-    // Read once: the mode must not change in the middle of a recording.
-    val mode = remember { AppSettings.get(context).recordMode.value }
-
     KeepScreenOn()
     MicPermissionGate(onCancel = onDone) {
-        when (mode) {
-            RecordMode.LIVE -> LiveRecording(onDone = onDone)
-            RecordMode.FILE -> FileRecording(onDone = onDone)
-        }
-    }
-}
-
-/** Live dictation: text appears while the user speaks. */
-@Composable
-private fun LiveRecording(onDone: () -> Unit) {
-    val context = LocalContext.current
-    val repository = remember { IdeaRepository.get(context) }
-    val available = remember { SpeechRecognizer.isRecognitionAvailable(context) }
-
-    val transcriber = remember { SpeechTranscriber(context) }
-    val committed by transcriber.committed.collectAsState()
-    val partial by transcriber.partial.collectAsState()
-    val listening by transcriber.listening.collectAsState()
-    val level by transcriber.level.collectAsState()
-    val error by transcriber.error.collectAsState()
-
-    var elapsedMs by remember { mutableLongStateOf(0L) }
-
-    DisposableEffect(Unit) {
-        onDispose { transcriber.destroy() }
-    }
-    LaunchedEffect(Unit) {
-        if (available) {
-            transcriber.start()
-            runTimer { elapsedMs = it }
-        }
-    }
-
-    RecordLayout(
-        status = when {
-            !available -> "음성 인식 사용 불가"
-            error != null -> "중단됨"
-            listening -> "듣는 중"
-            else -> "준비 중"
-        },
-        elapsedMs = elapsedMs,
-        level = level,
-        canSave = committed.isNotBlank() || partial.isNotBlank(),
-        onCancel = onDone,
-        onSave = {
-            val text = transcriber.stop().trim()
-            if (text.isNotEmpty()) {
-                val now = System.currentTimeMillis()
-                repository.add(
-                    Idea(
-                        id = now,
-                        createdAt = now,
-                        durationMs = elapsedMs,
-                        transcript = text,
-                        transcriptSource = "실시간",
-                    )
-                )
-                if (AppSettings.get(context).llmModel.value != null) {
-                    IdeaProcessor.get(context).document(now)
-                }
-            }
-            onDone()
-        },
-    ) {
-        if (!available) {
-            Text("이 기기에서 음성 인식 서비스를 찾을 수 없습니다.")
-        } else {
-            if (committed.isNotEmpty()) {
-                Text(text = committed, style = MaterialTheme.typography.bodyLarge)
-            }
-            if (partial.isNotEmpty()) {
-                Text(
-                    text = partial,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        val message = error
-        if (message != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(text = message, color = MaterialTheme.colorScheme.error)
-            OutlinedButton(onClick = { transcriber.start() }) { Text("다시 시작") }
-        }
+        FileRecording(onDone = onDone)
     }
 }
 
@@ -194,9 +102,9 @@ private fun FileRecording(onDone: () -> Unit) {
 
     RecordLayout(
         status = when (started) {
-            null -> "준비 중"
-            true -> "녹음 중"
-            else -> "녹음 실패"
+            null -> "Getting ready"
+            true -> "Recording"
+            else -> "Recording failed"
         },
         elapsedMs = elapsedMs,
         level = level,
@@ -221,7 +129,7 @@ private fun FileRecording(onDone: () -> Unit) {
     ) {
         if (started == false) {
             Text(
-                text = "마이크를 열지 못했습니다. 다른 앱이 마이크를 쓰고 있는지 확인해 주세요.",
+                text = "Could not open the microphone. Check whether another app is using it.",
                 color = MaterialTheme.colorScheme.error,
             )
         }
@@ -268,9 +176,9 @@ private fun RecordLayout(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onCancel) { Text("취소") }
+            TextButton(onClick = onCancel) { Text("Cancel") }
             Spacer(modifier = Modifier.weight(1f))
-            Button(enabled = canSave, onClick = onSave) { Text("저장") }
+            Button(enabled = canSave, onClick = onSave) { Text("Save") }
         }
     }
 }
@@ -303,12 +211,12 @@ private fun MicPermissionGate(onCancel: () -> Unit, content: @Composable () -> U
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("녹음하려면 마이크 권한이 필요합니다.")
+            Text("Recording needs microphone permission.")
             Spacer(modifier = Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = onCancel) { Text("취소") }
+                OutlinedButton(onClick = onCancel) { Text("Cancel") }
                 Button(onClick = { launcher.launch(Manifest.permission.RECORD_AUDIO) }) {
-                    Text("권한 요청")
+                    Text("Allow")
                 }
             }
         }
