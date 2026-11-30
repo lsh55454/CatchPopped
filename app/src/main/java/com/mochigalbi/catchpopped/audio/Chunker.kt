@@ -10,13 +10,8 @@ data class Chunk(val start: Int, val end: Int) {
 }
 
 /**
- * Splits a recording into speech pieces so each one can be recognized on its own.
- *
- * - A pause of at least [MIN_PAUSE_MS] ends a piece. The middle of the pause is dropped,
- *   [PAD_MS] of it is kept on each side, so no word is cut in half.
- * - A piece longer than [MAX_CHUNK_MS] is cut at its quietest frame.
- * - Speech is any 30 ms frame louder than the noise floor (10th percentile) by
- *   [ABOVE_FLOOR_DB]. The values are first guesses to be tuned with recordings.
+ * Splits a recording at pauses (≥ [MIN_PAUSE_MS], keeping [PAD_MS] on each side) and cuts
+ * pieces longer than [MAX_CHUNK_MS] at their quietest frame. Thresholds are first guesses.
  */
 object Chunker {
     private const val FRAME_MS = 30

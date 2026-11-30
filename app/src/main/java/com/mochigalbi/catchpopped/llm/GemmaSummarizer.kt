@@ -58,8 +58,7 @@ class GemmaSummarizer(
 
     private suspend fun <T> withModel(block: (LlmInference) -> T): T = withContext(Dispatchers.Default) {
         if (!model.isFile) throw SummaryException("LLM 모델 파일이 없습니다: ${model.name}")
-        // GPU only for now, so a test shows whether the GPU really works instead of
-        // silently running on the CPU. If it does not, switch BACKEND to CPU.
+        // GPU only while testing, so failures are visible. Set BACKEND to CPU to undo.
         val llm = try {
             load(BACKEND).also { backendUsed = BACKEND.name }
         } catch (e: Exception) {
@@ -91,9 +90,8 @@ class GemmaSummarizer(
         runCatching { llm.sizeInTokens(gemmaTurn(prompt)) }.getOrElse { gemmaTurn(prompt).length }
 
     private fun generate(llm: LlmInference, prompt: String): String {
-        // Whether a .task file applies the Gemma chat template itself depends on the
-        // file, so it is added here. An empty answer is the usual sign of a wrong
-        // template; then the plain prompt is tried once.
+        // Not every .task file adds the chat template, so it is added here; an empty
+        // answer suggests a doubled template, so the plain prompt is tried once.
         var answer = llm.generateResponse(gemmaTurn(prompt)).trim()
         if (answer.isEmpty()) answer = llm.generateResponse(prompt).trim()
         if (answer.isEmpty()) throw SummaryException("모델이 빈 답을 냈습니다.")

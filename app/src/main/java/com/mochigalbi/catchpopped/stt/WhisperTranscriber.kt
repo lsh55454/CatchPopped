@@ -25,11 +25,8 @@ internal object WhisperNative {
 }
 
 /**
- * Transcribes a WAV file on the phone with whisper.cpp.
- *
- * The recording is split at pauses first ([Chunker]) so long silences, where whisper
- * tends to invent text, are left out; the speech pieces are then packed into windows
- * that fit whisper's 30 s input.
+ * whisper.cpp on the phone. Silences are dropped ([Chunker]) because whisper invents text
+ * there; the speech pieces are packed into windows that fit its 30 s input.
  */
 class WhisperTranscriber(
     private val model: File,
@@ -66,10 +63,7 @@ class WhisperTranscriber(
         }
     }
 
-    /**
-     * Whisper always computes a full 30 s window, however short the input. Consecutive
-     * pieces are therefore packed into windows of up to [MAX_WINDOW_SAMPLES].
-     */
+    /** Whisper computes a full 30 s window even for short input, so pieces are packed. */
     private fun windows(chunks: List<Chunk>): List<List<Chunk>> {
         val windows = mutableListOf<MutableList<Chunk>>()
         var size = 0

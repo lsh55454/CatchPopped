@@ -28,12 +28,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Turns a recorded file into a transcript (optional denoising, then speech recognition)
- * and the transcript into a document (local LLM, if one is selected in the settings).
- *
- * Work runs in an app-wide scope while [ProcessingService] keeps the process alive.
- * If the process is killed anyway, interrupted ideas are marked as failed on the next
- * launch and can be retried from the detail screen.
+ * Recording → (denoise) → transcript → document. Runs in an app-wide scope kept alive by
+ * [ProcessingService]; work cut off by a killed process shows as failed on next launch.
  */
 class IdeaProcessor private constructor(context: Context) {
 
@@ -168,9 +164,9 @@ class IdeaProcessor private constructor(context: Context) {
                 repository.update(
                     latest.copy(
                         transcript = Prompts.notesText(result.used),
-                        transcriptSource = "아이디어 ${result.used.size}/${notes.size}개 (최근 순으로 한도까지)",
+                        transcriptSource = "메모 ${result.used.size}/${notes.size}개",
                         documentMd = result.document,
-                        documentSource = "${ModelFiles.label(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}초",
                         status = IdeaStatus.DONE,
                         error = null,
                     )
@@ -182,7 +178,7 @@ class IdeaProcessor private constructor(context: Context) {
                 repository.update(
                     latest.copy(
                         documentMd = document,
-                        documentSource = "${ModelFiles.label(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}초",
                         status = IdeaStatus.DONE,
                         error = null,
                     )

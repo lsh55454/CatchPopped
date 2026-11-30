@@ -19,9 +19,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Keeps the app process and the CPU running while [IdeaProcessor] works, so transcription
- * continues with the screen off or the app in the background. It does no work itself:
- * [IdeaProcessor] starts it, and it stops itself once [IdeaProcessor.active] turns false.
+ * Keeps the process and CPU alive while [IdeaProcessor] works (screen off, app in the
+ * background). Does no work itself; stops when [IdeaProcessor.active] turns false.
  */
 class ProcessingService : Service() {
 

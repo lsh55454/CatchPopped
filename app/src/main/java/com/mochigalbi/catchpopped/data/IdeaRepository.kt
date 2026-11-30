@@ -64,7 +64,7 @@ class IdeaRepository private constructor(private val file: File) {
                     audioPath = item.stringOrNull("audioPath"),
                     cleanAudioPath = item.stringOrNull("cleanAudioPath"),
                     status = if (interrupted) IdeaStatus.FAILED else status,
-                    error = if (interrupted) "처리가 중단됐습니다. 다시 받아쓰기를 눌러 주세요." else item.stringOrNull("error"),
+                    error = if (interrupted) "처리가 중단됐습니다. ⋯ 메뉴에서 다시 시도하세요." else item.stringOrNull("error"),
                     transcriptSource = item.stringOrNull("transcriptSource"),
                     documentSource = item.stringOrNull("documentSource"),
                     sourceIds = item.optJSONArray("sourceIds")

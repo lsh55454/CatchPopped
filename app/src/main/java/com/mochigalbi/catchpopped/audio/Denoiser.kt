@@ -9,14 +9,8 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * First-stage cleanup for speech recorded outdoors.
- *
- * 1. High-pass filter: removes low rumble (traffic, wind, handling noise) below the
- *    range of speech.
- * 2. Peak normalization: brings quiet recordings up to a consistent level.
- *
- * There is deliberately no noise gate: a gate cuts quiet speech, which is the failure
- * this stage is meant to reduce.
+ * High-pass filter (removes traffic and wind rumble) plus peak normalization.
+ * No noise gate on purpose: it would cut quiet speech.
  */
 object Denoiser {
     private val TARGET_PEAK = 0.9 * Short.MAX_VALUE

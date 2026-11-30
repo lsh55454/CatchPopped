@@ -31,11 +31,8 @@ import kotlin.coroutines.resumeWithException
 class TranscriptionException(message: String) : Exception(message)
 
 /**
- * Transcribes a recorded WAV file with the system speech recognizer, by handing it the
- * audio through a pipe instead of the microphone (Android 13+).
- *
- * The recognizer stops listening at a long pause, so the recording is first split at
- * pauses ([Chunker]) and every piece gets its own session on one shared recognizer.
+ * System speech recognizer fed from a WAV file through a pipe (Android 13+). It stops at
+ * long pauses, so each [Chunker] piece gets its own session on one shared recognizer.
  */
 class FileTranscriber(context: Context, private val language: String = "ko-KR") : Transcriber {
 

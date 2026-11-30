@@ -29,6 +29,9 @@ object ModelFiles {
     fun label(name: String): String =
         name.removePrefix("ggml-").substringBeforeLast('.')
 
+    /** Label for captions: `Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task` → `Gemma3-1B-IT`. */
+    fun shortLabel(name: String): String = label(name).substringBefore('_')
+
     /** Copies a model picked by the user into app storage. [onProgress] gets copied bytes. */
     suspend fun import(context: Context, uri: Uri, kind: ModelKind, onProgress: (Long) -> Unit): File =
         withContext(Dispatchers.IO) {
