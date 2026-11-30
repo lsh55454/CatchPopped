@@ -3,9 +3,12 @@ package com.mochigalbi.catchpopped.pipeline
 import android.content.Context
 import android.os.SystemClock
 import com.mochigalbi.catchpopped.audio.Denoiser
+import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
 import com.mochigalbi.catchpopped.llm.GemmaSummarizer
+import com.mochigalbi.catchpopped.llm.Note
+import com.mochigalbi.catchpopped.llm.Prompts
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.settings.AppSettings
 import com.mochigalbi.catchpopped.settings.SttEngine
@@ -57,8 +60,31 @@ class IdeaProcessor private constructor(context: Context) {
         if (transcribe(id, useClean, engine) && settings.llmModel.value != null) writeDocument(id)
     }
 
-    /** Writes the document from the current transcript. */
+    /** Writes the document from the current transcript (or, for a merged idea, its sources). */
     fun document(id: Long) = launchFor(id) { writeDocument(id) }
+
+    /**
+     * Creates a new idea that merges every single-recording transcript into one document.
+     * Returns its id, or null if there is nothing to merge or no LLM is selected.
+     */
+    fun documentAll(): Long? {
+        if (settings.llmModel.value == null) return null
+        val sources = repository.ideas.value.filter { !it.isMerged && it.transcript.isNotBlank() }
+        if (sources.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        repository.add(
+            Idea(
+                id = now,
+                createdAt = now,
+                durationMs = sources.sumOf { it.durationMs },
+                transcript = "",
+                status = IdeaStatus.PROCESSING,
+                sourceIds = sources.map { it.id },
+            )
+        )
+        document(now)
+        return now
+    }
 
     /** Runs [work] for one idea at a time; any failure is stored on the idea. */
     private fun launchFor(id: Long, work: suspend () -> Unit) {
@@ -129,24 +155,44 @@ class IdeaProcessor private constructor(context: Context) {
 
         val summarizer = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
         val startedAt = SystemClock.elapsedRealtime()
-        val document = try {
-            summarizer.summarize(idea.transcript)
+        try {
+            if (idea.isMerged) {
+                // Sources deleted since the merge are left out.
+                val notes = idea.sourceIds
+                    .mapNotNull { repository.find(it) }
+                    .filter { it.transcript.isNotBlank() }
+                    .map { Note(it.id, it.createdAt, it.transcript) }
+                val result = summarizer.merge(notes)
+                val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+                val latest = repository.find(id) ?: return
+                repository.update(
+                    latest.copy(
+                        transcript = Prompts.notesText(result.used),
+                        transcriptSource = "아이디어 ${result.used.size}/${notes.size}개 (최근 순으로 한도까지)",
+                        documentMd = result.document,
+                        documentSource = "${ModelFiles.label(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        status = IdeaStatus.DONE,
+                        error = null,
+                    )
+                )
+            } else {
+                val document = summarizer.summarize(idea.transcript)
+                val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+                val latest = repository.find(id) ?: return
+                repository.update(
+                    latest.copy(
+                        documentMd = document,
+                        documentSource = "${ModelFiles.label(name)} · ${summarizer.backendUsed} · ${seconds}초",
+                        status = IdeaStatus.DONE,
+                        error = null,
+                    )
+                )
+            }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             // Keep the transcript; only the document step failed.
             throw IllegalStateException("문서 생성 실패: ${e.message}")
         }
-        val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
-
-        val latest = repository.find(id) ?: return
-        repository.update(
-            latest.copy(
-                documentMd = document,
-                documentSource = "${ModelFiles.label(name)} · ${seconds}초",
-                status = IdeaStatus.DONE,
-                error = null,
-            )
-        )
     }
 
     private fun transcriberFor(engine: SttEngine): Pair<Transcriber, String> = when (engine) {

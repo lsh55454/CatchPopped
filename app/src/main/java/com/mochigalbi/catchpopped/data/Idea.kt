@@ -18,7 +18,11 @@ data class Idea(
     val transcriptSource: String? = null,
     /** How the current document was made: model · time taken. Null if pasted or edited. */
     val documentSource: String? = null,
+    /** For a document merged from other ideas: their ids. Empty for a single recording. */
+    val sourceIds: List<Long> = emptyList(),
 ) {
+    val isMerged: Boolean get() = sourceIds.isNotEmpty()
+
     /** Document heading if there is one, otherwise the start of the transcript. */
     val title: String
         get() {
@@ -28,6 +32,7 @@ data class Idea(
                 ?.removePrefix("# ")
                 ?.trim()
             if (!heading.isNullOrEmpty()) return heading
+            if (isMerged) return "아이디어 ${sourceIds.size}개 모음"
 
             val firstLine = transcript.trim().lineSequence().firstOrNull().orEmpty()
             return when {

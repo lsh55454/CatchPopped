@@ -2,9 +2,10 @@ package com.mochigalbi.catchpopped.ui.detail
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.media.MediaPlayer
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,8 +18,11 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,14 +30,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
+import com.mochigalbi.catchpopped.llm.Note
 import com.mochigalbi.catchpopped.llm.Prompts
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.settings.AppSettings
@@ -46,59 +57,113 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
     val context = LocalContext.current
     val repository = remember { IdeaRepository.get(context) }
     val processor = remember { IdeaProcessor.get(context) }
+    val settings = remember { AppSettings.get(context) }
     val ideas by repository.ideas.collectAsState()
+    val llmModel by settings.llmModel.collectAsState()
     val idea = ideas.firstOrNull { it.id == id }
 
     if (idea == null) {
         Column(modifier = Modifier.padding(20.dp)) {
-            Text("아이디어를 찾을 수 없습니다.")
             TextButton(onClick = onBack) { Text("뒤로") }
+            Text("아이디어를 찾을 수 없습니다.")
         }
         return
     }
 
-    val clipboard = remember {
-        context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    }
-    val formatter = remember { SimpleDateFormat("yyyy년 M월 d일 HH:mm", Locale.KOREAN) }
-    // Reset when a new document is generated or saved.
-    var document by remember(idea.id, idea.documentMd) { mutableStateOf(idea.documentMd.orEmpty()) }
-    val llmModel by remember { AppSettings.get(context) }.llmModel.collectAsState()
+    val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
+    val formatter = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREAN) }
+    var showTranscript by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
 
     // One player at a time; released when leaving the screen.
     val player = remember { arrayOfNulls<MediaPlayer>(1) }
+    var playing by remember { mutableIntStateOf(0) } // 0 none, 1 original, 2 denoised
     val stopPlayback = {
         player[0]?.release()
         player[0] = null
+        playing = 0
     }
-    val play: (String) -> Unit = { path ->
+    val play: (String, Int) -> Unit = { path, which ->
         stopPlayback()
         player[0] = runCatching {
             MediaPlayer().apply {
                 setDataSource(path)
+                setOnCompletionListener { stopPlayback() }
                 prepare()
                 start()
             }
         }.getOrNull()
+        if (player[0] != null) playing = which
     }
     DisposableEffect(Unit) {
         onDispose { stopPlayback() }
     }
 
     val processing = idea.status == IdeaStatus.PROCESSING
+    val canDocument = !processing && llmModel != null && (idea.transcript.isNotBlank() || idea.isMerged)
+    val rawPath = idea.audioPath
+    val cleanPath = idea.cleanAudioPath
 
+    Column(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
+            .weight(1f)
+            .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("뒤로") }
             Spacer(modifier = Modifier.weight(1f))
-            TextButton(onClick = { confirmDelete = true }) {
-                Text("삭제", color = MaterialTheme.colorScheme.error)
+            if (playing != 0) TextButton(onClick = stopPlayback) { Text("재생 정지") }
+            Box {
+                TextButton(onClick = { menuOpen = true }) {
+                    Text("⋯", style = MaterialTheme.typography.titleLarge)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    val act: (() -> Unit) -> () -> Unit = { action -> { menuOpen = false; action() } }
+                    MenuEntry("편집", enabled = !processing, onClick = act {
+                        draft = idea.documentMd.orEmpty()
+                        editing = true
+                        showTranscript = false
+                    })
+                    MenuEntry(
+                        if (idea.documentMd == null) "문서 만들기" else "문서 다시 만들기",
+                        enabled = canDocument,
+                        onClick = act { processor.document(idea.id) },
+                    )
+                    if (rawPath != null) {
+                        HorizontalDivider()
+                        MenuEntry("원본 재생", onClick = act { play(rawPath, 1) })
+                        if (cleanPath != null) {
+                            MenuEntry("디노이즈 재생", onClick = act { play(cleanPath, 2) })
+                        }
+                        MenuEntry("원본으로 다시 받아쓰기", enabled = !processing, onClick = act {
+                            processor.process(idea.id, useClean = false)
+                        })
+                        MenuEntry("디노이즈로 다시 받아쓰기", enabled = !processing, onClick = act {
+                            processor.process(idea.id, useClean = true)
+                        })
+                    }
+                    HorizontalDivider()
+                    MenuEntry("프롬프트 복사", enabled = idea.transcript.isNotBlank(), onClick = act {
+                        val prompt = if (idea.isMerged) {
+                            Prompts.merge(
+                                idea.sourceIds
+                                    .mapNotNull { sourceId -> ideas.firstOrNull { it.id == sourceId } }
+                                    .filter { it.transcript.isNotBlank() }
+                                    .map { Note(it.id, it.createdAt, it.transcript) }
+                            )
+                        } else {
+                            Prompts.document(idea.transcript)
+                        }
+                        clipboard.setPrimaryClip(ClipData.newPlainText("CatchPopped prompt", prompt))
+                    })
+                    MenuEntry("삭제", danger = true, onClick = act { confirmDelete = true })
+                }
             }
         }
 
@@ -108,161 +173,159 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = if (idea.transcriptSource != null) "전사본 (${idea.transcriptSource})" else "전사본",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        when {
-            processing && idea.transcript.isEmpty() -> Text(
-                text = "받아쓰는 중입니다…",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            idea.transcript.isNotEmpty() -> SelectionContainer {
-                Text(text = idea.transcript, style = MaterialTheme.typography.bodyLarge)
-            }
-            else -> Text(
-                text = "전사본이 없습니다.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (processing) {
+            Spacer(modifier = Modifier.height(12.dp))
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
         val failure = idea.error
         if (idea.status == IdeaStatus.FAILED && failure != null) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(text = failure, color = MaterialTheme.colorScheme.error)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = failure, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedButton(
-            enabled = idea.transcript.isNotBlank(),
-            onClick = {
-                clipboard.setPrimaryClip(
-                    ClipData.newPlainText("CatchPopped prompt", Prompts.document(idea.transcript))
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        when {
+            showTranscript -> TranscriptBody(idea, processing)
+            editing -> {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 10,
                 )
-            },
-        ) {
-            Text("프롬프트와 함께 복사")
-        }
-
-        val rawPath = idea.audioPath
-        if (rawPath != null) {
-            val cleanPath = idea.cleanAudioPath
-            Spacer(modifier = Modifier.height(24.dp))
-            Text(text = "녹음 파일", style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { play(rawPath) }) { Text("원본 재생") }
-                OutlinedButton(
-                    enabled = cleanPath != null,
-                    onClick = { if (cleanPath != null) play(cleanPath) },
-                ) {
-                    Text("디노이즈 재생")
-                }
-                TextButton(onClick = stopPlayback) { Text("정지") }
-            }
-            Text(
-                text = "같은 녹음을 두 가지로 받아써서 비교할 수 있습니다. 기존 전사본은 바뀝니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    enabled = !processing,
-                    onClick = { processor.process(idea.id, useClean = false) },
-                ) {
-                    Text("원본으로 받아쓰기")
-                }
-                OutlinedButton(
-                    enabled = !processing,
-                    onClick = { processor.process(idea.id, useClean = true) },
-                ) {
-                    Text("디노이즈로 받아쓰기")
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { editing = false }) { Text("취소") }
+                    TextButton(onClick = {
+                        val clip = clipboard.primaryClip
+                        if (clip != null && clip.itemCount > 0) {
+                            val pasted = clip.getItemAt(0).coerceToText(context)?.toString()
+                            if (!pasted.isNullOrEmpty()) draft = pasted
+                        }
+                    }) { Text("붙여넣기") }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Button(onClick = {
+                        // A hand-edited document no longer matches the model label.
+                        repository.update(
+                            idea.copy(documentMd = draft.ifBlank { null }, documentSource = null)
+                        )
+                        editing = false
+                    }) { Text("저장") }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = if (idea.documentSource != null) "문서 (${idea.documentSource})" else "문서",
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        if (processing && idea.transcript.isNotEmpty()) {
-            Text(
-                text = "처리 중입니다…",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Button(
-            enabled = !processing && idea.transcript.isNotBlank() && llmModel != null,
-            onClick = { processor.document(idea.id) },
-        ) {
-            Text(if (idea.documentMd == null) "문서 만들기" else "문서 다시 만들기")
-        }
-        if (llmModel == null) {
-            Text(
-                text = "설정에서 문서 생성 모델을 고르면 사용할 수 있습니다.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = document,
-            onValueChange = { document = it },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 6,
-            placeholder = { Text("모델이 만든 문서를 여기에 붙여 넣으세요.") },
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(
-                onClick = {
-                    val clip = clipboard.primaryClip
-                    if (clip != null && clip.itemCount > 0) {
-                        val pasted = clip.getItemAt(0).coerceToText(context)?.toString()
-                        if (!pasted.isNullOrEmpty()) document = pasted
+            else -> {
+                val document = idea.documentMd
+                when {
+                    document != null -> {
+                        MarkdownText(document)
+                        Caption(idea.documentSource)
                     }
-                },
-            ) {
-                Text("붙여넣기")
-            }
-            Button(
-                enabled = document != idea.documentMd.orEmpty(),
-                // A hand-edited or pasted document no longer matches the model label.
-                onClick = {
-                    repository.update(
-                        idea.copy(documentMd = document.ifBlank { null }, documentSource = null)
+                    processing -> Unit
+                    canDocument -> Button(onClick = { processor.document(idea.id) }) { Text("문서 만들기") }
+                    else -> Hint(
+                        if (llmModel == null) "설정에서 문서 생성 모델을 고르세요." else "전사본이 없습니다."
                     )
-                },
-            ) {
-                Text("저장")
+                }
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
+    }
+
+    // Fixed at the bottom, within reach of the thumb.
+    HorizontalDivider()
+    Row(modifier = Modifier.fillMaxWidth()) {
+        BottomTab("문서", selected = !showTranscript, modifier = Modifier.weight(1f)) {
+            showTranscript = false
+        }
+        BottomTab("전사본", selected = showTranscript, modifier = Modifier.weight(1f)) {
+            showTranscript = true
+        }
+    }
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("삭제할까요?") },
-            text = { Text("이 아이디어의 전사본, 문서, 녹음 파일이 지워집니다.") },
+            text = { Text("전사본, 문서, 녹음 파일이 지워집니다.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        stopPlayback()
-                        onBack()
-                        repository.delete(idea.id)
-                    },
-                ) {
-                    Text("삭제")
-                }
+                TextButton(onClick = {
+                    confirmDelete = false
+                    stopPlayback()
+                    onBack()
+                    repository.delete(idea.id)
+                }) { Text("삭제") }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text("취소") }
             },
         )
     }
+}
+
+@Composable
+private fun TranscriptBody(idea: Idea, processing: Boolean) {
+    if (idea.transcript.isNotEmpty()) {
+        SelectionContainer {
+            Text(text = idea.transcript, style = MaterialTheme.typography.bodyLarge)
+        }
+        Caption(idea.transcriptSource)
+    } else if (!processing) {
+        Hint("전사본이 없습니다.")
+    }
+}
+
+/** Half-width tab with a 56 dp touch area; the selected one is marked by a bar on top. */
+@Composable
+private fun BottomTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier = modifier
+            .height(56.dp)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MenuEntry(label: String, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(text = label, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified)
+        },
+        enabled = enabled,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun Caption(text: String?) {
+    if (text == null) return
+    Spacer(modifier = Modifier.height(12.dp))
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

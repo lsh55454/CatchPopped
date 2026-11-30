@@ -67,6 +67,9 @@ class IdeaRepository private constructor(private val file: File) {
                     error = if (interrupted) "처리가 중단됐습니다. 다시 받아쓰기를 눌러 주세요." else item.stringOrNull("error"),
                     transcriptSource = item.stringOrNull("transcriptSource"),
                     documentSource = item.stringOrNull("documentSource"),
+                    sourceIds = item.optJSONArray("sourceIds")
+                        ?.let { ids -> List(ids.length()) { ids.getLong(it) } }
+                        ?: emptyList(),
                 )
             }
         } catch (e: Exception) {
@@ -92,6 +95,7 @@ class IdeaRepository private constructor(private val file: File) {
                     .put("error", idea.error ?: JSONObject.NULL)
                     .put("transcriptSource", idea.transcriptSource ?: JSONObject.NULL)
                     .put("documentSource", idea.documentSource ?: JSONObject.NULL)
+                    .put("sourceIds", JSONArray(idea.sourceIds))
             )
         }
         // Write to a temp file first so a crash mid-write cannot corrupt the real file.

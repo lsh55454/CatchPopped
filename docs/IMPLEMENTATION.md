@@ -13,7 +13,7 @@
 | D5 | LLM | `Summarizer` 인터페이스, `GemmaSummarizer`(MediaPipe LLM Inference `tasks-genai` 0.10.35, `Gemma3-1B-IT_multi-prefill-seq_q4_ekv2048.task` 555MB). 문서마다 모델 로드·해제. LLM Inference는 Android에서 유지보수 전용(공식 안내) → 중간발표 후 LiteRT-LM(`litertlm-android`, `.litertlm`) 전환 예정 | 🔶 코드만, 기기 미확인 |
 | D6 | 모델 배포 | APK 미포함. 설정 → 모델 가져오기 → `files/models/` (`.bin` Whisper, `.task` LLM) | ✅ |
 | D7 | 파이프라인 | 앱 전역 `CoroutineScope`(`IdeaProcessor`) + `ProcessingService`(dataSync foreground service, partial wake lock)로 화면 꺼짐·백그라운드에서도 계속. WorkManager는 의존성 추가 없이 가려고 보류. 프로세스가 죽으면 다음 실행 때 실패로 표시 | ✅ |
-| D8 | 문서 렌더 | 자체 Markdown 렌더러(#, ##, -, 굵게) + `PdfDocument` | ⬜ |
+| D8 | 문서 렌더 | 자체 Markdown 렌더러(#, ##, -, 굵게, `ui/detail/MarkdownText.kt`) + `PdfDocument` | 🔶 렌더러만 |
 | D9 | 언어 | `values/`(영어) + `values-ko/`, 앱별 언어. 현재 문자열은 한국어로 코드에 직접 씀 | ⬜ |
 | D10 | ABI | `arm64-v8a`만 (`abiFilters`) | ✅ |
 | D11 | 클라우드 | 미구현. `INTERNET` 권한 없음 | ✅ |
@@ -82,10 +82,14 @@ interface Summarizer { suspend fun summarize(input: SummaryInput, onToken: (Stri
 
 - 프롬프트 v1: `llm/Prompts.kt` ✅ (전사본에 없는 내용은 검토 포인트로만)
 - 현재 흐름: 설정에서 문서 생성 모델을 고르면 받아쓰기(파일·실시간) 직후 자동 생성. 상세 화면 "문서 (다시) 만들기"로 수동 생성. 결과는 `documentMd`, 모델·소요시간은 `documentSource`
+- 전체 합치기: 목록 ⋯ → "전체를 한 문서로". 단일 녹음 전사본을 날짜와 함께 시간순으로 이어 합치기 전용 프롬프트(`Prompts.merge`)로 생성. `sizeInTokens`로 세어 답변용 900토큰을 남기고 최근 메모부터 한도까지 사용. 결과는 새 아이디어(`sourceIds`), 다시 만들기는 같은 원본으로
+- 배경: 실제 메모는 짧아 한 개로는 문서 재료가 부족함. 폴더 대신 선택 합치기·자동 묶기 검토 예정
 - 비교용: "프롬프트와 함께 복사" → 외부 LLM → 붙여넣기·저장 (이때 `documentSource`는 비움)
 - `setMaxTokens(2048)`: 입력+출력 합계. 모델 파일의 KV 캐시(`ekv2048`) 이하여야 함. 긴 전사본은 넘칠 수 있음
 - Gemma 대화 템플릿(`<start_of_turn>user … <start_of_turn>model`)을 직접 붙임. `.task`가 템플릿을 내장하는지는 파일마다 다름. 빈 답이면 템플릿 없이 1회 재시도
 - 공식 안내상 Pixel 8·S23 이상 기준. S21 속도·안정성 미확인
+- 실행 장치: 시험 중이라 GPU 고정(`GemmaSummarizer.BACKEND`), CPU 대체 없음. Manifest에 OpenCL `uses-native-library`(필수 아님) 선언. `documentSource`에 GPU/CPU 기록. NPU는 S21(Exynos 2100/Snapdragon 888) 미지원
+- AI Edge Gallery에서 S21 GPU 동작은 확인했으나 Gallery의 1024토큰 제한으로 긴 문서 시험은 못 함
 - 본문 한국어, 핵심 용어 영어 병기
 - 단일 프롬프트 + 파서 검증. 양식이 깨지면 섹션별 생성
 - 긴 전사본: 청크 요약 → 병합
@@ -105,6 +109,7 @@ data class Idea(
   val error: String? = null,
   val transcriptSource: String? = null,  // 엔진 · 입력 · 소요시간
   val documentSource: String? = null,    // LLM 모델 · 소요시간
+  val sourceIds: List<Long> = emptyList(), // 합친 문서의 원본 아이디어
 )
 ```
 
@@ -114,12 +119,14 @@ data class Idea(
 
 ## 6. 화면
 
+원칙: 설명 문구 최소화, 주요 동작 1개만 화면에, 나머지는 ⋯ 메뉴.
+
 | 화면 | 현재 | 예정 |
 |---|---|---|
-| Home | 목록(제목·날짜·상태), 녹음 버튼, 설정 | 검색, 카드(한 줄 요약), 스와이프 삭제 + 실행취소 |
-| Record | 타이머, 레벨 미터, 저장/취소, 화면 켜짐 유지. 실시간 / 파일 모드 | 알림에서 정지 (FGS) |
-| Detail | 전사본(출처 표시), 오류, 원본/디노이즈 재생, 원본/디노이즈로 다시 받아쓰기, 문서 만들기(모델·시간 표시), 프롬프트 복사, 문서 붙여넣기·편집, 삭제 | 섹션 렌더, 검토 포인트 콜아웃, PDF·공유, 편집, 재생성 |
-| Settings | 녹음 방식, 디노이즈, STT 엔진, Whisper 모델 가져오기·선택, Whisper 언어, 문서 생성 모델 가져오기·선택 | 앱 언어, 모델 삭제, 열면 바로 녹음, (디버그) 측정 |
+| Home | 목록(제목·날짜, 처리 중/실패만 표시), 녹음 버튼. ⋯ 메뉴: 전체를 한 문서로, 설정 | 검색, 한 줄 요약, 스와이프 삭제 + 실행취소 |
+| Record | 상태, 타이머, 레벨 미터, 취소/저장, 화면 켜짐 유지. 실시간 / 파일 모드 | 알림에서 정지 (FGS) |
+| Detail | 제목·날짜, 진행 막대, 문서/전사본 탭. 문서는 Markdown 렌더 + 모델·시간. ⋯ 메뉴: 편집(붙여넣기), 문서 (다시) 만들기, 원본/디노이즈 재생, 다시 받아쓰기, 프롬프트 복사, 삭제 | 검토 포인트 콜아웃, PDF·공유 |
+| Settings | 녹음(실시간/파일). 파일일 때만 디노이즈·받아쓰기 엔진(Whisper 모델·언어). 문서 생성 모델 | 앱 언어, 모델 삭제, 열면 바로 녹음, (디버그) 측정 |
 
 ## 7. 즉시 실행 ⬜
 
