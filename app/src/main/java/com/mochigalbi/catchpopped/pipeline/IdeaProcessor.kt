@@ -50,10 +50,16 @@ class IdeaProcessor private constructor(context: Context) {
      */
     fun process(id: Long, useClean: Boolean = true) = launchFor(id) {
         if (transcribe(id, useClean) && settings.llmModel.value != null) writeDocument(id)
+        repository.find(id)?.takeIf { it.status == IdeaStatus.DONE }
+            ?.let { CompletionNotifier.notify(appContext, it) }
     }
 
     /** Writes the document from the current transcript (or, for a merged idea, its sources). */
-    fun document(id: Long) = launchFor(id) { writeDocument(id) }
+    fun document(id: Long) = launchFor(id) {
+        writeDocument(id)
+        repository.find(id)?.takeIf { it.status == IdeaStatus.DONE }
+            ?.let { CompletionNotifier.notify(appContext, it) }
+    }
 
     /** Imports an audio file picked by the user; it is then processed like a recording. */
     fun importAudio(uri: Uri) {

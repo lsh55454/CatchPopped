@@ -26,8 +26,57 @@ object ModelOutput {
             text = (if (body.lastOrNull()?.trim() == "```") body.dropLast(1) else body)
                 .joinToString("\n")
         }
+
+        text = removeRepeatedLines(text)
         return text.trim()
     }
+
+    /**
+     * Small models fall into repetitive loops, producing the same line dozens of times.
+     * Within each section (delimited by ## headings), keep only the first occurrence of
+     * every non-empty line. If a line repeats 3+ times in a row, truncate the run to one.
+     */
+    private fun removeRepeatedLines(text: String): String {
+        val result = StringBuilder()
+        val seen = mutableSetOf<String>()
+        var prevNormalized = ""
+        var consecutiveCount = 0
+
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+
+            if (trimmed.startsWith("## ")) {
+                seen.clear()
+                prevNormalized = ""
+                consecutiveCount = 0
+                result.appendLine(line)
+                continue
+            }
+
+            val normalized = trimmed.removePrefix("- ").removePrefix("* ").trim()
+            if (normalized.isEmpty()) {
+                result.appendLine(line)
+                prevNormalized = ""
+                consecutiveCount = 0
+                continue
+            }
+
+            if (normalized == prevNormalized) {
+                consecutiveCount++
+                if (consecutiveCount >= MAX_CONSECUTIVE_DUPES) continue
+            } else {
+                consecutiveCount = 1
+                prevNormalized = normalized
+            }
+
+            if (seen.add(normalized)) {
+                result.appendLine(line)
+            }
+        }
+        return result.toString().trimEnd()
+    }
+
+    private const val MAX_CONSECUTIVE_DUPES = 1
 
     /**
      * Turns a folder answer such as `Folder: "Health apps".` into `Health apps`, reusing the

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
+import com.mochigalbi.catchpopped.pipeline.CompletionNotifier
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.settings.AppSettings
 import com.mochigalbi.catchpopped.ui.navigation.AppNavHost
@@ -21,19 +22,21 @@ class MainActivity : ComponentActivity() {
     /** Incremented each time something asks to start recording; the UI navigates on change. */
     private val recordRequests = MutableStateFlow(0)
 
+    /** Set to an idea ID when a completion notification is tapped. */
+    private val openIdeaId = MutableStateFlow(0L)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Only on a fresh start: after rotation the restored screen is kept.
-        if (savedInstanceState == null && wantsRecording(intent)) {
-            recordRequests.value++
-        }
+        if (savedInstanceState == null) handleIntent(intent)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    // Keeps content clear of the status bar, navigation bar and keyboard.
                     Box(modifier = Modifier.safeDrawingPadding()) {
-                        AppNavHost(recordRequests = recordRequests)
+                        AppNavHost(
+                            recordRequests = recordRequests,
+                            openIdeaId = openIdeaId,
+                        )
                     }
                 }
             }
@@ -50,14 +53,22 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val ideaId = intent.getLongExtra(CompletionNotifier.EXTRA_IDEA_ID, 0L)
+        if (intent.action == ACTION_VIEW_IDEA && ideaId > 0L) {
+            openIdeaId.value = ideaId
+            return
+        }
         if (wantsRecording(intent)) recordRequests.value++
     }
 
     /** Shortcut/tile action, `catchpopped://record`, or a launch by Bixby (if enabled). */
     private fun wantsRecording(intent: Intent?): Boolean {
         if (intent == null) return false
-        // The package that opened the app (home screen launcher, Bixby, ...), recorded for
-        // every launch so the settings screen can show what Bixby really sends.
         val source = referrer?.host
         val settings = AppSettings.get(this)
         settings.lastLaunchSource.value = (source ?: "unknown") + " · " + (intent.action ?: "no action")
@@ -65,15 +76,12 @@ class MainActivity : ComponentActivity() {
         if (intent.action == ACTION_RECORD) return true
         val data = intent.data
         if (data != null && data.scheme == "catchpopped" && data.host == "record") return true
-        // Measured on the S21: Bixby opens the app as systemui with no action (so does the
-        // recents screen, which is accepted); the app icon is the launcher with ACTION_MAIN.
         return source == BIXBY_SOURCE && intent.action == null
     }
 
     companion object {
         const val ACTION_RECORD = "com.mochigalbi.catchpopped.action.RECORD"
-
-        /** What a Bixby launch reports as its referrer ("Last opened by" in the settings). */
+        const val ACTION_VIEW_IDEA = "com.mochigalbi.catchpopped.action.VIEW_IDEA"
         private const val BIXBY_SOURCE = "com.android.systemui"
     }
 }

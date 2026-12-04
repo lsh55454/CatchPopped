@@ -14,12 +14,14 @@ import com.mochigalbi.catchpopped.ui.detail.DetailScreen
 import com.mochigalbi.catchpopped.ui.home.HomeScreen
 import com.mochigalbi.catchpopped.ui.record.RecordScreen
 import com.mochigalbi.catchpopped.ui.settings.SettingsScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /** [recordRequests] goes up by one for every quick launch; each change opens the recorder. */
 @Composable
 fun AppNavHost(
     recordRequests: StateFlow<Int>,
+    openIdeaId: StateFlow<Long> = MutableStateFlow(0L),
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(navController = navController, startDestination = "home") {
@@ -51,5 +53,10 @@ fun AppNavHost(
     val request by recordRequests.collectAsState()
     LaunchedEffect(request) {
         if (request > 0) navController.navigate("record") { launchSingleTop = true }
+    }
+
+    val ideaId by openIdeaId.collectAsState()
+    LaunchedEffect(ideaId) {
+        if (ideaId > 0) navController.navigate("detail/$ideaId") { launchSingleTop = true }
     }
 }
