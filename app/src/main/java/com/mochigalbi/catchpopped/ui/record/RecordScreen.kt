@@ -44,7 +44,7 @@ import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
-import com.mochigalbi.catchpopped.recording.WavRecorder
+import com.mochigalbi.catchpopped.recording.RecordingService
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -63,15 +63,14 @@ private fun FileRecording(onDone: () -> Unit) {
     val repository = remember { IdeaRepository.get(context) }
     val processor = remember { IdeaProcessor.get(context) }
 
-    val recorder = remember { WavRecorder() }
-    val level by recorder.level.collectAsState()
+    val level by RecordingService.level.collectAsState()
+    val started by RecordingService.started.collectAsState()
 
     val id = remember { System.currentTimeMillis() }
     val file = remember { File(File(context.filesDir, "audio"), "$id.raw.wav") }
     // Set when the recording is saved, so leaving the screen does not delete it.
     val kept = remember { booleanArrayOf(false) }
 
-    var started by remember { mutableStateOf<Boolean?>(null) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
 
     // Lets the background transcription show its notification. Refusing is fine:
@@ -90,14 +89,17 @@ private fun FileRecording(onDone: () -> Unit) {
 
     DisposableEffect(Unit) {
         onDispose {
-            recorder.stop()
-            if (!kept[0]) file.delete()
+            if (!kept[0]) {
+                RecordingService.stopRecording(context)
+                file.delete()
+            }
         }
     }
     LaunchedEffect(Unit) {
-        val ok = recorder.start(file)
-        started = ok
-        if (ok) runTimer { elapsedMs = it }
+        RecordingService.startRecording(context, file)
+    }
+    LaunchedEffect(started) {
+        if (started == true) runTimer { elapsedMs = it }
     }
 
     RecordLayout(
@@ -111,7 +113,7 @@ private fun FileRecording(onDone: () -> Unit) {
         canSave = started == true && elapsedMs > 500,
         onCancel = onDone,
         onSave = {
-            recorder.stop()
+            RecordingService.stopRecording(context)
             kept[0] = true
             repository.add(
                 Idea(

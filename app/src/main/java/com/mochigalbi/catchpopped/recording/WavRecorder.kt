@@ -19,7 +19,7 @@ import kotlin.math.abs
  * Records the microphone to a 16 kHz mono 16-bit WAV file.
  *
  * The caller must hold the RECORD_AUDIO permission before calling [start].
- * Recording runs only while the app is in the foreground; there is no service yet.
+ * Used by [RecordingService] to keep recording even when the screen is off.
  */
 class WavRecorder {
 
