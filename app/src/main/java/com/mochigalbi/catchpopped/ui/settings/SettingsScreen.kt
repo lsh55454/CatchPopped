@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -22,6 +23,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mochigalbi.catchpopped.data.IdeaRepository
+import com.mochigalbi.catchpopped.models.ModelDownloader
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.models.ModelKind
 import com.mochigalbi.catchpopped.settings.AppSettings
@@ -57,8 +62,13 @@ fun SettingsScreen(onBack: () -> Unit) {
         TextButton(onClick = onBack) { Text("Back") }
         Text(text = "Settings", style = MaterialTheme.typography.headlineSmall)
 
+        var whisperRefresh by remember { mutableIntStateOf(0) }
+
         Section("Transcription (Whisper, English)")
-        ModelPicker(ModelKind.WHISPER, whisperModel) { settings.setWhisperModel(it) }
+        key(whisperRefresh) {
+            ModelPicker(ModelKind.WHISPER, whisperModel) { settings.setWhisperModel(it) }
+        }
+        WhisperDownloadSection { whisperRefresh++ }
         if (!WhisperNative.loaded) Note("This build has no Whisper engine.", error = true)
 
         Section("Document")
@@ -165,6 +175,79 @@ private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+
+@Composable
+private fun WhisperDownloadSection(onModelDownloaded: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var refreshKey by remember { mutableIntStateOf(0) }
+    val available = remember(refreshKey) {
+        val local = ModelFiles.list(context, ModelKind.WHISPER).map { it.name }.toSet()
+        ModelDownloader.whisperModels.filter { it.fileName !in local }
+    }
+    if (available.isEmpty()) return
+
+    var downloading by remember { mutableStateOf<String?>(null) }
+    var progressText by remember { mutableStateOf("") }
+    var progressFraction by remember { mutableFloatStateOf(0f) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    Text(
+        text = "Download from Hugging Face",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    for (model in available) {
+        if (downloading == model.fileName) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+            ) {
+                Text(
+                    text = "${model.label}: $progressText",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            TextButton(
+                enabled = downloading == null,
+                onClick = {
+                    downloading = model.fileName
+                    error = null
+                    progressFraction = 0f
+                    scope.launch {
+                        try {
+                            ModelDownloader.download(context, model) { downloadedMB, totalMB ->
+                                progressFraction = if (totalMB > 0) downloadedMB.toFloat() / totalMB else 0f
+                                progressText = "$downloadedMB / $totalMB MB"
+                            }
+                            downloading = null
+                            refreshKey++
+                            onModelDownloaded()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            downloading = null
+                            error = "Download failed: ${e.message}"
+                        }
+                    }
+                },
+            ) {
+                Text("↓ ${model.label} (${model.sizeMB} MB)")
+            }
+        }
+    }
+
+    error?.let { Note(it, error = true) }
+}
 
 @Composable
 private fun Note(text: String, error: Boolean = false) {
