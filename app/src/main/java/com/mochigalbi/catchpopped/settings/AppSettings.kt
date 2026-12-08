@@ -33,12 +33,33 @@ class AppSettings private constructor(private val prefs: SharedPreferences) {
         _llmModel.value = name
     }
 
+    /** Hour and minute for the daily digest notification, or -1 if disabled. */
+    private val _digestHour = MutableStateFlow(prefs.getInt(KEY_DIGEST_HOUR, -1))
+    val digestHour: StateFlow<Int> = _digestHour.asStateFlow()
+
+    private val _digestMinute = MutableStateFlow(prefs.getInt(KEY_DIGEST_MINUTE, 0))
+    val digestMinute: StateFlow<Int> = _digestMinute.asStateFlow()
+
+    fun setDigestTime(hour: Int, minute: Int) {
+        prefs.edit().putInt(KEY_DIGEST_HOUR, hour).putInt(KEY_DIGEST_MINUTE, minute).apply()
+        _digestHour.value = hour
+        _digestMinute.value = minute
+    }
+
+    fun clearDigestTime() {
+        prefs.edit().remove(KEY_DIGEST_HOUR).remove(KEY_DIGEST_MINUTE).apply()
+        _digestHour.value = -1
+        _digestMinute.value = 0
+    }
+
     /** Package that last opened the app, shown in the settings to check the Bixby rule. Not saved. */
     val lastLaunchSource = MutableStateFlow<String?>(null)
 
     companion object {
         private const val KEY_WHISPER_MODEL = "whisper_model"
         private const val KEY_LLM_MODEL = "llm_model"
+        private const val KEY_DIGEST_HOUR = "digest_hour"
+        private const val KEY_DIGEST_MINUTE = "digest_minute"
 
         @Volatile
         private var instance: AppSettings? = null

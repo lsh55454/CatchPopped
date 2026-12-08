@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import com.mochigalbi.catchpopped.pipeline.CompletionNotifier
+import com.mochigalbi.catchpopped.pipeline.DailyDigestScheduler
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.settings.AppSettings
 import com.mochigalbi.catchpopped.ui.navigation.AppNavHost
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        DailyDigestScheduler.rescheduleIfNeeded(this)
         if (savedInstanceState == null) handleIntent(intent)
         setContent {
             MaterialTheme {

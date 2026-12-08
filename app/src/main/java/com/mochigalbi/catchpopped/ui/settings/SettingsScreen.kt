@@ -14,11 +14,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.models.ModelDownloader
+import com.mochigalbi.catchpopped.pipeline.DailyDigestScheduler
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.models.ModelKind
 import com.mochigalbi.catchpopped.settings.AppSettings
@@ -50,8 +54,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     val settings = remember { AppSettings.get(context) }
     val whisperModel by settings.whisperModel.collectAsState()
     val llmModel by settings.llmModel.collectAsState()
+    val digestHour by settings.digestHour.collectAsState()
+    val digestMinute by settings.digestMinute.collectAsState()
     val lastLaunchSource by settings.lastLaunchSource.collectAsState()
     var confirmDeleteAll by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -73,6 +80,21 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         Section("Document")
         ModelPicker(ModelKind.LLM, llmModel) { settings.setLlmModel(it) }
+
+        Section("Daily digest notification")
+        if (digestHour >= 0) {
+            Note("Scheduled at %02d:%02d".format(digestHour, digestMinute))
+            Row {
+                TextButton(onClick = { showTimePicker = true }) { Text("Change time") }
+                TextButton(onClick = {
+                    settings.clearDigestTime()
+                    DailyDigestScheduler.cancel(context)
+                }) { Text("Turn off") }
+            }
+        } else {
+            Note("Off — tap to set a daily reminder time.")
+            TextButton(onClick = { showTimePicker = true }) { Text("Set time") }
+        }
 
         Spacer(modifier = Modifier.height(24.dp))
         Note("Last opened by: ${lastLaunchSource ?: "-"}")
@@ -100,6 +122,41 @@ fun SettingsScreen(onBack: () -> Unit) {
             },
         )
     }
+
+    if (showTimePicker) {
+        TimePickerDialog(
+            initialHour = if (digestHour >= 0) digestHour else 21,
+            initialMinute = if (digestHour >= 0) digestMinute else 0,
+            onConfirm = { h, m ->
+                showTimePicker = false
+                settings.setDigestTime(h, m)
+                DailyDigestScheduler.schedule(context, h, m)
+            },
+            onDismiss = { showTimePicker = false },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    onConfirm: (Int, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val state = rememberTimePickerState(initialHour = initialHour, initialMinute = initialMinute)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Daily digest time") },
+        text = { TimePicker(state = state) },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(state.hour, state.minute) }) { Text("OK") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 /** Imported model files of one [kind] as choices, plus an import button. */
