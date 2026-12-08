@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
+import com.mochigalbi.catchpopped.export.PdfExporter
 import com.mochigalbi.catchpopped.llm.Note
 import com.mochigalbi.catchpopped.llm.Prompts
 import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
@@ -151,6 +152,12 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                         })
                     }
                     HorizontalDivider()
+                    MenuEntry("Save PDF", enabled = idea.documentMd != null, onClick = act {
+                        PdfExporter.saveToDownloads(context, idea)
+                    })
+                    MenuEntry("Share as PDF", enabled = idea.documentMd != null, onClick = act {
+                        PdfExporter.shareAsPdf(context, idea)
+                    })
                     MenuEntry("Copy prompt", enabled = idea.transcript.isNotBlank(), onClick = act {
                         val prompt = if (idea.isMerged) {
                             Prompts.merge(
