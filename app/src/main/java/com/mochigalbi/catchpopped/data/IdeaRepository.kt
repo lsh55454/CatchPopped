@@ -148,6 +148,24 @@ class IdeaRepository private constructor(private val file: File) {
                 .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
                 .map { it.key to it.value }
 
+        /**
+         * Other ideas sharing a hashtag with [idea], each with the tags they share: most
+         * shared tags first, then newest. Ideas still being processed are left out.
+         */
+        fun related(ideas: List<Idea>, idea: Idea, limit: Int = MAX_RELATED): List<Pair<Idea, List<String>>> =
+            ideas
+                .filter { it.id != idea.id && it.status != IdeaStatus.PROCESSING }
+                .map { other -> other to other.tags.filter { it in idea.tags } }
+                .filter { (_, shared) -> shared.isNotEmpty() }
+                .sortedWith(
+                    compareByDescending<Pair<Idea, List<String>>> { it.second.size }
+                        .thenByDescending { it.first.createdAt }
+                )
+                .take(limit)
+
+        /** Enough to browse on one screen under the document. */
+        private const val MAX_RELATED = 5
+
         @Volatile
         private var instance: IdeaRepository? = null
 

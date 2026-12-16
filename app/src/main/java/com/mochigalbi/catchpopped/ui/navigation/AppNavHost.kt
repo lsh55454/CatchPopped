@@ -42,6 +42,7 @@ fun AppNavHost(
             DetailScreen(
                 id = entry.arguments?.getLong("id") ?: 0L,
                 onBack = { navController.popBackStack() },
+                onOpen = { id -> navController.navigate("detail/$id") },
             )
         }
         composable("settings") {

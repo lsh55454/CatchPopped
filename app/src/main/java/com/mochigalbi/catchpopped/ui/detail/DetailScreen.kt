@@ -57,8 +57,9 @@ private const val TAB_DOCUMENT = 0
 private const val TAB_TRANSCRIPT = 1
 private const val TAB_COMPARE = 2
 
+/** [onOpen] opens another idea, from the related list under the document. */
 @Composable
-fun DetailScreen(id: Long, onBack: () -> Unit) {
+fun DetailScreen(id: Long, onBack: () -> Unit, onOpen: (Long) -> Unit) {
     val context = LocalContext.current
     val repository = remember { IdeaRepository.get(context) }
     val processor = remember { IdeaProcessor.get(context) }
@@ -242,6 +243,8 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                     document != null -> {
                         MarkdownText(document)
                         Caption(idea.documentSource)
+                        val related = remember(ideas, idea) { IdeaRepository.related(ideas, idea) }
+                        RelatedList(related, formatter, onOpen)
                     }
                     processing -> Unit
                     canDocument -> Button(onClick = { processor.document(idea.id) }) { Text("Write document") }
