@@ -53,6 +53,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val TAB_DOCUMENT = 0
+private const val TAB_TRANSCRIPT = 1
+private const val TAB_COMPARE = 2
+
 @Composable
 fun DetailScreen(id: Long, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -73,7 +77,7 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
 
     val clipboard = remember { context.getSystemService(ClipboardManager::class.java) }
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.ENGLISH) }
-    var showTranscript by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(TAB_DOCUMENT) }
     var menuOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
@@ -130,7 +134,7 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                     MenuEntry("Edit", enabled = !processing, onClick = act {
                         draft = idea.documentMd.orEmpty()
                         editing = true
-                        showTranscript = false
+                        tab = TAB_DOCUMENT
                     })
                     MenuEntry(
                         if (idea.documentMd == null) "Write document" else "Rewrite document",
@@ -196,7 +200,8 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(20.dp))
 
         when {
-            showTranscript -> TranscriptBody(idea, processing)
+            tab == TAB_TRANSCRIPT -> TranscriptBody(idea, processing)
+            tab == TAB_COMPARE -> CompareBody(idea)
             editing -> {
                 OutlinedTextField(
                     value = draft,
@@ -245,11 +250,14 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
     // Fixed at the bottom, within reach of the thumb.
     HorizontalDivider()
     Row(modifier = Modifier.fillMaxWidth()) {
-        BottomTab("Document", selected = !showTranscript, modifier = Modifier.weight(1f)) {
-            showTranscript = false
+        BottomTab("Document", selected = tab == TAB_DOCUMENT, modifier = Modifier.weight(1f)) {
+            tab = TAB_DOCUMENT
         }
-        BottomTab("Transcript", selected = showTranscript, modifier = Modifier.weight(1f)) {
-            showTranscript = true
+        BottomTab("Transcript", selected = tab == TAB_TRANSCRIPT, modifier = Modifier.weight(1f)) {
+            tab = TAB_TRANSCRIPT
+        }
+        BottomTab("Compare", selected = tab == TAB_COMPARE, modifier = Modifier.weight(1f)) {
+            tab = TAB_COMPARE
         }
     }
     }
@@ -298,7 +306,7 @@ private fun TranscriptBody(idea: Idea, processing: Boolean) {
     }
 }
 
-/** Half-width tab with a 56 dp touch area; the selected one is marked by a bar on top. */
+/** Equal-width tab with a 56 dp touch area; the selected one is marked by a bar on top. */
 @Composable
 private fun BottomTab(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(
@@ -396,6 +404,6 @@ private fun clock(ms: Long): String {
 }
 
 @Composable
-private fun Hint(text: String) {
+internal fun Hint(text: String) {
     Text(text = text, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
