@@ -79,23 +79,37 @@ object ModelOutput {
     private const val MAX_CONSECUTIVE_DUPES = 1
 
     /**
-     * Turns a folder answer such as `Folder: "Health apps".` into `Health apps`, reusing the
-     * spelling of an existing folder. Returns null for an empty or "none" answer.
+     * Turns a hashtag answer such as `Tags: #health #sleep-tracking, #App` into
+     * `[health, sleep-tracking, app]`: at most [limit] tags, duplicates removed.
+     * Also reads tags written without '#', separated by commas or line breaks.
      */
-    fun folderName(answer: String, folders: List<String>): String? {
-        var name = clean(answer).lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-            ?: return null
-        if (name.contains(':') && name.substringBefore(':').length <= 12) name = name.substringAfter(':')
-        // Letters, digits, spaces, "&" and "-" only; at most a few words.
-        name = name.replace(Regex("[^\\p{L}\\p{N} &-]"), " ")
-            .trim()
-            .split(Regex("\\s+"))
-            .take(MAX_FOLDER_WORDS)
-            .joinToString(" ")
-            .take(MAX_FOLDER_CHARS)
-            .trim()
-        if (name.isEmpty() || name.equals("none", ignoreCase = true)) return null
-        return folders.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
+    fun tags(answer: String, limit: Int = MAX_TAGS): List<String> {
+        var text = clean(answer)
+        val firstLine = text.lineSequence().firstOrNull().orEmpty()
+        if (firstLine.contains(':') && firstLine.substringBefore(':').length <= 12) {
+            text = text.substringAfter(':')
+        }
+        val pieces = when {
+            text.contains('#') -> Regex("#([^\\s#,;]+)").findAll(text).map { it.groupValues[1] }.toList()
+            text.contains(Regex("[,;\\n]")) -> text.split(Regex("[,;\\n]"))
+            else -> text.split(Regex("\\s+"))
+        }
+        return pieces.mapNotNull(::tagName).distinct().take(limit)
+    }
+
+    /**
+     * One tag as stored: lowercase letters, digits and '-' (spaces become '-'), at most
+     * [MAX_TAG_CHARS]. Returns null for an empty or placeholder answer such as "none".
+     */
+    fun tagName(raw: String): String? {
+        val name = raw.lowercase()
+            .replace(Regex("[\\s_]+"), "-")
+            .replace(Regex("[^\\p{L}\\p{N}-]"), "")
+            .replace(Regex("-{2,}"), "-")
+            .trim('-')
+            .take(MAX_TAG_CHARS)
+            .trim('-')
+        return name.takeIf { it.isNotEmpty() && it !in PLACEHOLDER_TAGS }
     }
 
     /** Turns a title answer such as `Title: "Noise tool".` into `Noise tool`, or null if empty. */
@@ -112,6 +126,11 @@ object ModelOutput {
 
     private const val MAX_TITLE_CHARS = 60
 
-    private const val MAX_FOLDER_WORDS = 4
-    private const val MAX_FOLDER_CHARS = 24
+    /** Hashtags the model writes for one note. */
+    const val MAX_TAGS = 3
+
+    private const val MAX_TAG_CHARS = 24
+
+    /** Words a small model writes in place of a real tag. */
+    private val PLACEHOLDER_TAGS = setOf("none", "tag", "tags", "hashtag", "hashtags", "word", "topic")
 }

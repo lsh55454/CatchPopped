@@ -57,14 +57,17 @@ object Prompts {
         "Write a title of 3 to 6 words for the idea below. Answer with the title only.\n" +
             DATA_RULE + "\n\n" + tagged("note", text)
 
-    /** Asks for the folder (topic) of one note, preferring an existing folder. */
-    fun folder(text: String, folders: List<String>): String {
-        val existing = if (folders.isEmpty()) "none" else folders.joinToString("; ")
+    /**
+     * Asks for hashtags of one note, preferring tags already in use. No example tags are
+     * given: the 1B model copies examples into its answer.
+     */
+    fun tags(text: String, existing: List<String>): String {
+        val inUse = if (existing.isEmpty()) "none" else existing.joinToString(" ") { "#$it" }
         return """
-            Choose a folder for the note below.
-            Existing folders: $existing
-            If one of them fits, answer with its exact name. Otherwise answer with a new topic name of 1 to 3 words.
-            Answer with the folder name only, in English.
+            Write 3 hashtags for the main topics of the note below.
+            Hashtags already in use: $inUse
+            If one of them fits, reuse it exactly. Otherwise make a new one of 1 or 2 English words joined by "-".
+            Answer with the 3 hashtags only, on one line, separated by spaces, each starting with #.
         """.trimIndent() + "\n" + DATA_RULE + "\n\n" + tagged("note", text)
     }
 

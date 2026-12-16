@@ -20,8 +20,8 @@ class IdeaRepository private constructor(private val file: File) {
 
     fun find(id: Long): Idea? = _ideas.value.firstOrNull { it.id == id }
 
-    /** Folder names in use, in order of first appearance. */
-    fun folders(): List<String> = _ideas.value.mapNotNull { it.folder }.distinct()
+    /** Hashtags in use, most used first. */
+    fun tags(): List<String> = tagCounts(_ideas.value).map { it.first }
 
     @Synchronized
     fun add(idea: Idea): Idea {
@@ -85,8 +85,7 @@ class IdeaRepository private constructor(private val file: File) {
                     sourceIds = item.optJSONArray("sourceIds")
                         ?.let { ids -> List(ids.length()) { ids.getLong(it) } }
                         ?: emptyList(),
-                    // Re-cleaned on load, so names saved before the cleanup existed are fixed.
-                    folder = item.stringOrNull("folder")?.let { ModelOutput.folderName(it, emptyList()) },
+                    tags = loadTags(item),
                 )
             }
         } catch (e: Exception) {
@@ -113,7 +112,7 @@ class IdeaRepository private constructor(private val file: File) {
                     .put("transcriptSource", idea.transcriptSource ?: JSONObject.NULL)
                     .put("documentSource", idea.documentSource ?: JSONObject.NULL)
                     .put("sourceIds", JSONArray(idea.sourceIds))
-                    .put("folder", idea.folder ?: JSONObject.NULL)
+                    .put("tags", JSONArray(idea.tags))
             )
         }
         // Write to a temp file first so a crash mid-write cannot corrupt the real file.
@@ -128,7 +127,27 @@ class IdeaRepository private constructor(private val file: File) {
     private fun JSONObject.stringOrNull(key: String): String? =
         if (isNull(key)) null else getString(key)
 
+    /**
+     * Tags are cleaned again on load, as model output. Ideas saved before tags existed had
+     * one topic folder; it becomes their tag.
+     */
+    private fun loadTags(item: JSONObject): List<String> {
+        val saved = item.optJSONArray("tags")
+            ?.let { array -> List(array.length()) { array.optString(it) } }
+            ?: listOfNotNull(item.stringOrNull("folder"))
+        return saved.mapNotNull { ModelOutput.tagName(it) }.distinct()
+    }
+
     companion object {
+        /** Each hashtag with the number of ideas carrying it, most used first. */
+        fun tagCounts(ideas: List<Idea>): List<Pair<String, Int>> =
+            ideas.flatMap { it.tags }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+                .map { it.key to it.value }
+
         @Volatile
         private var instance: IdeaRepository? = null
 

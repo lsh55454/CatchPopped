@@ -82,7 +82,7 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
-    var moveOpen by remember { mutableStateOf(false) }
+    var tagsOpen by remember { mutableStateOf(false) }
 
     // One player at a time; released when leaving the screen.
     val player = remember { arrayOfNulls<MediaPlayer>(1) }
@@ -175,7 +175,7 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                         }
                         clipboard.setPrimaryClip(ClipData.newPlainText("CatchPopped prompt", prompt))
                     })
-                    MenuEntry("Move to folder", onClick = act { moveOpen = true })
+                    MenuEntry("Edit hashtags", onClick = act { tagsOpen = true })
                     MenuEntry("Delete", danger = true, onClick = act { confirmDelete = true })
                 }
             }
@@ -187,6 +187,13 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (idea.tags.isNotEmpty()) {
+            Text(
+                text = idea.tags.joinToString(" ") { "#$it" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         if (processing) {
             Spacer(modifier = Modifier.height(12.dp))
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -262,15 +269,14 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
     }
     }
 
-    if (moveOpen) {
-        MoveDialog(
-            current = idea.folder,
-            folders = ideas.mapNotNull { it.folder }.distinct(),
-            onMove = { folder ->
-                processor.moveToFolder(idea.id, folder)
-                moveOpen = false
+    if (tagsOpen) {
+        TagsDialog(
+            current = idea.tags,
+            onSave = { text ->
+                processor.setTags(idea.id, text)
+                tagsOpen = false
             },
-            onDismiss = { moveOpen = false },
+            onDismiss = { tagsOpen = false },
         )
     }
 
@@ -355,41 +361,36 @@ private fun Caption(text: String?) {
     )
 }
 
-/** Pick an existing folder, "Unsorted", or type a new name. */
+/** Edit the hashtags as one line of text; an empty line removes them. */
 @Composable
-private fun MoveDialog(
-    current: String?,
-    folders: List<String>,
-    onMove: (String?) -> Unit,
+private fun TagsDialog(
+    current: List<String>,
+    onSave: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var newName by remember { mutableStateOf("") }
+    var text by remember { mutableStateOf(current.joinToString(" ") { "#$it" }) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Move to folder") },
+        title = { Text("Edit hashtags") },
         text = {
             Column {
-                for (folder in folders) {
-                    TextButton(onClick = { onMove(folder) }, enabled = folder != current) {
-                        Text(folder)
-                    }
-                }
-                TextButton(onClick = { onMove(null) }, enabled = current != null) {
-                    Text("Unsorted")
-                }
                 OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it.take(24) },
+                    value = text,
+                    onValueChange = { text = it.take(160) },
                     singleLine = true,
-                    placeholder = { Text("New folder") },
+                    placeholder = { Text("#topic #another-topic") },
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Start each tag with #. Up to 5 tags.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
         confirmButton = {
-            TextButton(onClick = { onMove(newName) }, enabled = newName.isNotBlank()) {
-                Text("Move")
-            }
+            TextButton(onClick = { onSave(text) }) { Text("Save") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancel") }

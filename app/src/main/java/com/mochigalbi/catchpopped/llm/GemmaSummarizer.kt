@@ -25,7 +25,7 @@ class GemmaSummarizer(
     /** Tokens kept free for the answer. */
     private val answerTokens = 900
 
-    override suspend fun summarize(transcript: String, folders: List<String>?): Summary {
+    override suspend fun summarize(transcript: String, tagsInUse: List<String>?): Summary {
         if (transcript.isBlank()) throw SummaryException("The transcript is empty.")
         return withModel { llm ->
             val prompt = Prompts.document(transcript)
@@ -33,9 +33,10 @@ class GemmaSummarizer(
             if (size + answerTokens > maxTokens) {
                 throw SummaryException("The transcript is too long (prompt ${size} tokens, limit ${maxTokens - answerTokens}).")
             }
-            // Same model load as the document, so title and folder cost two short answers.
-            val folder = folders?.let { pickFolder(llm, transcript, it) }
-            Summary(withTitle(llm, transcript, generate(llm, prompt)), folder)
+            // Same model load as the document, so title and hashtags cost two short answers.
+            val document = withTitle(llm, transcript, generate(llm, prompt))
+            val tags = tagsInUse?.let { pickTags(llm, transcript, it) }.orEmpty()
+            Summary(document, tags)
         }
     }
 
@@ -44,29 +45,30 @@ class GemmaSummarizer(
      * title is asked for separately and put in front by the app.
      */
     private fun withTitle(llm: LlmInference, text: String, document: String): String {
-        val prompt = Prompts.title(text.take(FOLDER_INPUT_CHARS))
+        val prompt = Prompts.title(text.take(NOTE_INPUT_CHARS))
         val answer = runCatching { llm.generateResponse(gemmaTurn(prompt)) }.getOrNull()
         val title = answer?.let { ModelOutput.titleText(it) } ?: return document
         return "# $title\n" + document
     }
 
-    override suspend fun classify(notes: List<Note>, folders: List<String>): Map<Long, String> =
+    override suspend fun tagAll(notes: List<Note>, tagsInUse: List<String>): Map<Long, List<String>> =
         withModel { llm ->
-            val known = folders.toMutableList()
-            val result = mutableMapOf<Long, String>()
+            val known = tagsInUse.toMutableList()
+            val result = mutableMapOf<Long, List<String>>()
             for (note in notes.sortedBy { it.createdAt }) {
-                val folder = pickFolder(llm, note.text, known) ?: continue
-                result[note.id] = folder
-                if (known.none { it.equals(folder, ignoreCase = true) }) known += folder
+                val tags = pickTags(llm, note.text, known)
+                if (tags.isEmpty()) continue
+                result[note.id] = tags
+                known += tags.filter { it !in known }
             }
             result
         }
 
-    /** A failed or unusable answer leaves the note unsorted instead of failing the document. */
-    private fun pickFolder(llm: LlmInference, text: String, folders: List<String>): String? {
-        val prompt = Prompts.folder(text.take(FOLDER_INPUT_CHARS), folders)
-        val answer = runCatching { llm.generateResponse(gemmaTurn(prompt)) }.getOrNull() ?: return null
-        return ModelOutput.folderName(answer, folders)
+    /** A failed or unusable answer leaves the note untagged instead of failing the document. */
+    private fun pickTags(llm: LlmInference, text: String, tagsInUse: List<String>): List<String> {
+        val prompt = Prompts.tags(text.take(NOTE_INPUT_CHARS), tagsInUse.take(MAX_TAGS_IN_PROMPT))
+        val answer = runCatching { llm.generateResponse(gemmaTurn(prompt)) }.getOrNull() ?: return emptyList()
+        return ModelOutput.tags(answer)
     }
 
     override suspend fun merge(notes: List<Note>): MergeResult {
@@ -143,8 +145,12 @@ class GemmaSummarizer(
     private companion object {
         val BACKEND = LlmInference.Backend.GPU
 
-        /** The start of a note is enough to tell its topic or title. */
-        const val FOLDER_INPUT_CHARS = 1500    }
+        /** The start of a note is enough to tell its topics or title. */
+        const val NOTE_INPUT_CHARS = 1500
+
+        /** Tags in use listed in the prompt, most used first; keeps the prompt short. */
+        const val MAX_TAGS_IN_PROMPT = 30
+    }
 
     /** Gemma 2/3 chat template for a single user turn. */
     private fun gemmaTurn(prompt: String): String =

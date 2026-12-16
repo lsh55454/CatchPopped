@@ -8,6 +8,7 @@ import com.mochigalbi.catchpopped.data.Idea
 import com.mochigalbi.catchpopped.data.IdeaRepository
 import com.mochigalbi.catchpopped.data.IdeaStatus
 import com.mochigalbi.catchpopped.llm.GemmaSummarizer
+import com.mochigalbi.catchpopped.llm.ModelOutput
 import com.mochigalbi.catchpopped.llm.Note
 import com.mochigalbi.catchpopped.llm.Prompts
 import com.mochigalbi.catchpopped.metrics.Run
@@ -138,14 +139,14 @@ class IdeaProcessor private constructor(context: Context) {
     }
 
     /**
-     * Creates a new idea that merges the single-recording transcripts of one [folder]
-     * (all of them if [folder] is [ALL]; unsorted ones if null) into one document.
+     * Creates a new idea that merges the single-recording transcripts carrying [tag] (all of
+     * them if [tag] is null) into one document.
      * Returns its id, or null if there is nothing to merge or no LLM is selected.
      */
-    fun documentAll(folder: String? = ALL): Long? {
+    fun documentAll(tag: String? = null): Long? {
         if (settings.llmModel.value == null) return null
         val sources = repository.ideas.value.filter {
-            !it.isMerged && it.transcript.isNotBlank() && (folder == ALL || it.folder == folder)
+            !it.isMerged && it.transcript.isNotBlank() && (tag == null || tag in it.tags)
         }
         if (sources.isEmpty()) return null
         val now = System.currentTimeMillis()
@@ -157,41 +158,41 @@ class IdeaProcessor private constructor(context: Context) {
                 transcript = "",
                 status = IdeaStatus.PROCESSING,
                 sourceIds = sources.map { it.id },
-                folder = if (folder == ALL) null else folder,
+                tags = listOfNotNull(tag),
             )
         )
         document(now)
         return now
     }
 
-    /** Lets the model pick a folder for every single-recording idea, replacing current ones. */
-    fun sortAll() = launchFor(SORT_JOB_ID) {
+    /** Lets the model write hashtags for every single-recording idea, replacing current ones. */
+    fun tagAll() = launchFor(TAG_JOB_ID) {
         val name = settings.llmModel.value ?: return@launchFor
         val notes = repository.ideas.value
             .filter { !it.isMerged && it.transcript.isNotBlank() }
             .map { Note(it.id, it.createdAt, it.transcript) }
         if (notes.isEmpty()) return@launchFor
-        _sorting.value = true
+        _tagging.value = true
         try {
-            val folders = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
-                .classify(notes, emptyList())
-            for ((ideaId, folder) in folders) {
-                repository.find(ideaId)?.let { repository.update(it.copy(folder = folder)) }
+            val tags = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
+                .tagAll(notes, emptyList())
+            for ((ideaId, ideaTags) in tags) {
+                repository.find(ideaId)?.let { repository.update(it.copy(tags = ideaTags)) }
             }
         } finally {
-            _sorting.value = false
+            _tagging.value = false
         }
     }
 
-    private val _sorting = MutableStateFlow(false)
+    private val _tagging = MutableStateFlow(false)
 
-    /** True while [sortAll] runs. */
-    val sorting: StateFlow<Boolean> = _sorting.asStateFlow()
+    /** True while [tagAll] runs. */
+    val tagging: StateFlow<Boolean> = _tagging.asStateFlow()
 
-    /** Moves an idea to [folder]; null makes it unsorted. */
-    fun moveToFolder(id: Long, folder: String?) {
-        val name = folder?.trim()?.takeIf { it.isNotEmpty() }
-        repository.find(id)?.let { repository.update(it.copy(folder = name)) }
+    /** Replaces an idea's hashtags with those in [text] ("#a #b", "a, b"); blank removes them. */
+    fun setTags(id: Long, text: String) {
+        val tags = ModelOutput.tags(text, limit = MAX_USER_TAGS)
+        repository.find(id)?.let { repository.update(it.copy(tags = tags)) }
     }
 
     /** Runs [work] for one idea at a time; any failure is stored on the idea. */
@@ -310,8 +311,8 @@ class IdeaProcessor private constructor(context: Context) {
                     )
                 )
             } else {
-                // Only unsorted notes are sorted, so a folder the user chose is kept.
-                val folders = if (idea.folder == null) repository.folders() else null
+                // Only untagged notes are tagged, so tags the user set are kept.
+                val tagsInUse = if (idea.tags.isEmpty()) repository.tags() else null
                 val (summary, elapsedMs) = measured(
                     row = { result ->
                         Run(
@@ -326,12 +327,12 @@ class IdeaProcessor private constructor(context: Context) {
                             outputChars = result?.document?.length,
                         )
                     },
-                ) { summarizer.summarize(idea.transcript, folders) }
+                ) { summarizer.summarize(idea.transcript, tagsInUse) }
                 val seconds = elapsedMs / 1000
                 val latest = repository.find(id) ?: return
                 repository.update(
                     latest.copy(
-                        folder = latest.folder ?: summary.folder,
+                        tags = latest.tags.ifEmpty { summary.tags },
                         documentMd = summary.document,
                         documentSource = "$modelLabel · ${summarizer.backendUsed} · ${seconds}s",
                         status = IdeaStatus.DONE,
@@ -386,11 +387,11 @@ class IdeaProcessor private constructor(context: Context) {
     }
 
     companion object {
-        /** Folder argument of [documentAll] meaning "every folder". */
-        const val ALL = "\u0000all"
+        /** [launchFor] key of [tagAll]; never a real idea id (those are timestamps). */
+        private const val TAG_JOB_ID = -1L
 
-        /** [launchFor] key of [sortAll]; never a real idea id (those are timestamps). */
-        private const val SORT_JOB_ID = -1L
+        /** A user may set a few more tags than the model writes. */
+        private const val MAX_USER_TAGS = 5
 
         private const val FAILED_SUFFIX = ".failed"
 

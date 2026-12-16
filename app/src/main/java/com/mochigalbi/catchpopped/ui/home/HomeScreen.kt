@@ -3,6 +3,8 @@ package com.mochigalbi.catchpopped.ui.home
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,9 +14,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,41 +52,45 @@ fun HomeScreen(onRecord: () -> Unit, onOpen: (Long) -> Unit, onSettings: () -> U
     val processor = remember { IdeaProcessor.get(context) }
     val llmModel by remember { AppSettings.get(context) }.llmModel.collectAsState()
     val ideas by repository.ideas.collectAsState()
-    val sorting by processor.sorting.collectAsState()
+    val tagging by processor.tagging.collectAsState()
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) processor.importAudio(uri)
     }
     HomeContent(
         ideas = ideas,
         canUseModel = llmModel != null,
-        sorting = sorting,
+        tagging = tagging,
         onRecord = onRecord,
         onOpen = onOpen,
-        onMerge = { folder -> processor.documentAll(folder)?.let(onOpen) },
-        onSortAll = { processor.sortAll() },
+        onMerge = { tag -> processor.documentAll(tag)?.let(onOpen) },
+        onTagAll = { processor.tagAll() },
         onImport = { audioPicker.launch(arrayOf("audio/*")) },
         onSettings = onSettings,
     )
 }
 
-/** Single recordings with a transcript: the material for merging and sorting. */
+/** Single recordings with a transcript: the material for merging and tagging. */
 private fun Idea.isNote(): Boolean = !isMerged && transcript.isNotBlank()
 
 @Composable
 private fun HomeContent(
     ideas: List<Idea>,
     canUseModel: Boolean,
-    sorting: Boolean,
+    tagging: Boolean,
     onRecord: () -> Unit,
     onOpen: (Long) -> Unit,
-    /** Folder to merge, null for unsorted, or [IdeaProcessor.ALL]. */
+    /** Hashtag whose notes to merge, or null for all notes. */
     onMerge: (String?) -> Unit,
-    onSortAll: () -> Unit,
+    onTagAll: () -> Unit,
     onImport: () -> Unit,
     onSettings: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     val hasNotes = ideas.any { it.isNote() }
+    val tagCounts = remember(ideas) { IdeaRepository.tagCounts(ideas) }
+    // A tag can disappear (retagged, idea deleted); then the whole list shows again.
+    val activeTag = selectedTag?.takeIf { tag -> tagCounts.any { it.first == tag } }
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -105,15 +114,15 @@ private fun HomeContent(
                             enabled = canUseModel && hasNotes,
                             onClick = {
                                 menuOpen = false
-                                onMerge(IdeaProcessor.ALL)
+                                onMerge(null)
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Sort into folders") },
-                            enabled = canUseModel && hasNotes && !sorting,
+                            text = { Text("Write hashtags for all ideas") },
+                            enabled = canUseModel && hasNotes && !tagging,
                             onClick = {
                                 menuOpen = false
-                                onSortAll()
+                                onTagAll()
                             },
                         )
                         DropdownMenuItem(
@@ -134,12 +143,20 @@ private fun HomeContent(
                 }
             }
 
-            if (sorting) {
+            if (tagging) {
                 Text(
-                    text = "Sorting into folders…",
+                    text = "Writing hashtags…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+
+            if (tagCounts.isNotEmpty()) {
+                TagFilter(
+                    tagCounts = tagCounts,
+                    selected = activeTag,
+                    onSelect = { selectedTag = it },
                 )
             }
 
@@ -152,25 +169,21 @@ private fun HomeContent(
                     )
                 }
             } else {
-                // Folders in order of their newest idea; unsorted last. Without any folder
-                // yet, a plain list.
-                val groups = ideas.groupBy { it.folder }.entries.sortedBy { it.key == null }
-                val showFolders = groups.any { it.key != null }
+                // Newest first; with a tag chosen, only ideas carrying it.
+                val shown = if (activeTag == null) ideas else ideas.filter { activeTag in it.tags }
                 LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
-                    for ((folder, members) in groups) {
-                        if (showFolders) {
-                            item(key = "folder:" + (folder ?: "")) {
-                                FolderHeader(
-                                    name = folder ?: "Unsorted",
-                                    count = members.size,
-                                    canCombine = canUseModel && members.count { it.isNote() } >= 2,
-                                    onCombine = { onMerge(folder) },
-                                )
-                            }
+                    if (activeTag != null) {
+                        item(key = "tag-header") {
+                            TagHeader(
+                                tag = activeTag,
+                                count = shown.size,
+                                canCombine = canUseModel && shown.count { it.isNote() } >= 2,
+                                onCombine = { onMerge(activeTag) },
+                            )
                         }
-                        items(members, key = { it.id }) { idea ->
-                            IdeaRow(idea = idea, onClick = { onOpen(idea.id) })
-                        }
+                    }
+                    items(shown, key = { it.id }) { idea ->
+                        IdeaRow(idea = idea, onClick = { onOpen(idea.id) })
                     }
                 }
             }
@@ -187,16 +200,41 @@ private fun HomeContent(
     }
 }
 
+/** "All" and every hashtag with its count, most used first; tapping one filters the list. */
 @Composable
-private fun FolderHeader(name: String, count: Int, canCombine: Boolean, onCombine: () -> Unit) {
+private fun TagFilter(tagCounts: List<Pair<String, Int>>, selected: String?, onSelect: (String?) -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 8.dp, top = 16.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = selected == null,
+            onClick = { onSelect(null) },
+            label = { Text("All") },
+        )
+        for ((tag, count) in tagCounts) {
+            FilterChip(
+                selected = tag == selected,
+                onClick = { onSelect(if (tag == selected) null else tag) },
+                label = { Text("#$tag $count") },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TagHeader(tag: String, count: Int, canCombine: Boolean, onCombine: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "$name · $count",
+            text = "#$tag · $count",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.weight(1f),
@@ -233,6 +271,15 @@ private fun IdeaRow(idea: Idea, onClick: () -> Unit) {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
+        if (idea.tags.isNotEmpty()) {
+            Text(
+                text = idea.tags.joinToString(" ") { "#$it" },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -242,15 +289,15 @@ private fun HomePreview() {
     MaterialTheme {
         HomeContent(
             ideas = listOf(
-                Idea(id = 2, createdAt = 0, durationMs = 42_000, transcript = "An idea from the shower", documentMd = "# Shower memo app", folder = "Apps"),
+                Idea(id = 2, createdAt = 0, durationMs = 42_000, transcript = "An idea from the shower", documentMd = "# Shower memo app", tags = listOf("app", "voice-memo")),
                 Idea(id = 1, createdAt = 0, durationMs = 15_000, transcript = "An idea recorded on a walk"),
             ),
             canUseModel = true,
-            sorting = false,
+            tagging = false,
             onRecord = {},
             onOpen = {},
             onMerge = {},
-            onSortAll = {},
+            onTagAll = {},
             onImport = {},
             onSettings = {},
         )

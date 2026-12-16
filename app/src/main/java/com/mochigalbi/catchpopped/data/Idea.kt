@@ -20,8 +20,8 @@ data class Idea(
     val documentSource: String? = null,
     /** For a document merged from other ideas: their ids. Empty for a single recording. */
     val sourceIds: List<Long> = emptyList(),
-    /** Topic folder, set by the model or the user. Null means unsorted. */
-    val folder: String? = null,
+    /** Hashtags without the '#', set by the model or the user. Empty means not tagged yet. */
+    val tags: List<String> = emptyList(),
 ) {
     val isMerged: Boolean get() = sourceIds.isNotEmpty()
 
