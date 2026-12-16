@@ -1,5 +1,6 @@
 package com.mochigalbi.catchpopped.ui.settings
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.mochigalbi.catchpopped.data.IdeaRepository
+import com.mochigalbi.catchpopped.metrics.RunLog
 import com.mochigalbi.catchpopped.models.ModelDownloader
 import com.mochigalbi.catchpopped.pipeline.DailyDigestScheduler
 import com.mochigalbi.catchpopped.models.ModelFiles
@@ -96,6 +98,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             Note("Off — tap to set a daily reminder time.")
             TextButton(onClick = { showTimePicker = true }) { Text("Set time") }
         }
+
+        Section("Measurements")
+        RunLogSection()
 
         Spacer(modifier = Modifier.height(24.dp))
         Note("Last opened by: ${lastLaunchSource ?: "-"}")
@@ -216,6 +221,37 @@ private fun ModelPicker(kind: ModelKind, selected: String?, onSelect: (String) -
         Text("+ Import ${kind.extension}")
     }
     status?.let { Note(it, error = it.startsWith("Import failed")) }
+}
+
+/** Number of logged steps and a button that saves the log as CSV to Downloads. */
+@Composable
+private fun RunLogSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var count by remember { mutableStateOf<Int?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { count = RunLog.count(context) }
+
+    Note("Time, memory and battery of every transcription and document. ${count ?: "…"} runs logged.")
+    TextButton(
+        enabled = (count ?: 0) > 0 && !saving,
+        onClick = {
+            saving = true
+            scope.launch {
+                val name = try {
+                    RunLog.saveToDownloads(context)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                } finally {
+                    saving = false
+                }
+                val message = if (name != null) "Saved to Downloads/$name" else "Could not save the CSV"
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+        },
+    ) { Text("Save CSV to Downloads") }
 }
 
 @Composable

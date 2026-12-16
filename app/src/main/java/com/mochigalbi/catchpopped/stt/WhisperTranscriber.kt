@@ -1,5 +1,6 @@
 package com.mochigalbi.catchpopped.stt
 
+import android.os.SystemClock
 import com.mochigalbi.catchpopped.audio.Chunk
 import com.mochigalbi.catchpopped.audio.Chunker
 import com.mochigalbi.catchpopped.audio.WavFile
@@ -31,8 +32,16 @@ internal object WhisperNative {
 class WhisperTranscriber(
     private val model: File,
     private val language: String = "ko",
-    private val threads: Int = 4,
+    val threads: Int = 4,
 ) : Transcriber {
+
+    /** Speech left after silences are cut, from the last run. For the run log. */
+    var speechMs: Long? = null
+        private set
+
+    /** Model load time of the last run. For the run log. */
+    var loadMs: Long? = null
+        private set
 
     override suspend fun transcribe(wav: File): String = withContext(Dispatchers.Default) {
         if (!WhisperNative.loaded) {
@@ -45,9 +54,12 @@ class WhisperTranscriber(
             throw TranscriptionException("Whisper needs 16 kHz audio (got ${audio.sampleRate} Hz).")
         }
         val chunks = Chunker.split(audio.samples, audio.sampleRate)
+        speechMs = chunks.sumOf { it.length.toLong() } * 1000 / SAMPLE_RATE
         if (chunks.isEmpty()) return@withContext ""
 
+        val loadStartedAt = SystemClock.elapsedRealtime()
         val handle = WhisperNative.init(model.absolutePath)
+        loadMs = SystemClock.elapsedRealtime() - loadStartedAt
         if (handle == 0L) throw TranscriptionException("Could not load the Whisper model: ${model.name}")
         try {
             val pieces = mutableListOf<String>()

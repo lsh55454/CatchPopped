@@ -2,7 +2,6 @@ package com.mochigalbi.catchpopped.pipeline
 
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
 import com.mochigalbi.catchpopped.audio.AudioImporter
 import com.mochigalbi.catchpopped.audio.Denoiser
 import com.mochigalbi.catchpopped.data.Idea
@@ -11,9 +10,12 @@ import com.mochigalbi.catchpopped.data.IdeaStatus
 import com.mochigalbi.catchpopped.llm.GemmaSummarizer
 import com.mochigalbi.catchpopped.llm.Note
 import com.mochigalbi.catchpopped.llm.Prompts
+import com.mochigalbi.catchpopped.metrics.Run
+import com.mochigalbi.catchpopped.metrics.RunLog
+import com.mochigalbi.catchpopped.metrics.Step
+import com.mochigalbi.catchpopped.metrics.StepMeter
 import com.mochigalbi.catchpopped.models.ModelFiles
 import com.mochigalbi.catchpopped.settings.AppSettings
-import com.mochigalbi.catchpopped.stt.Transcriber
 import com.mochigalbi.catchpopped.stt.TranscriptionException
 import com.mochigalbi.catchpopped.stt.WhisperTranscriber
 import kotlinx.coroutines.CancellationException
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /**
  * Recording → (denoise) → transcript → document. Runs in an app-wide scope kept alive by
@@ -233,9 +236,23 @@ class IdeaProcessor private constructor(context: Context) {
         }
 
         val (transcriber, engineLabel) = whisper()
-        val startedAt = SystemClock.elapsedRealtime()
-        val text = transcriber.transcribe(source).trim()
-        val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+        val (output, elapsedMs) = measured(
+            row = { result ->
+                Run(
+                    ideaId = id,
+                    step = Step.TRANSCRIBE,
+                    model = engineLabel,
+                    backend = "CPU ${transcriber.threads} threads",
+                    input = if (useClean) "denoised" else "original",
+                    audioMs = idea.durationMs,
+                    speechMs = transcriber.speechMs,
+                    loadMs = transcriber.loadMs,
+                    outputChars = result?.trim()?.length,
+                )
+            },
+        ) { transcriber.transcribe(source) }
+        val text = output.trim()
+        val seconds = elapsedMs / 1000
 
         val latest = repository.find(id) ?: return false
         repository.update(
@@ -257,7 +274,7 @@ class IdeaProcessor private constructor(context: Context) {
             ?: throw IllegalStateException("Choose a document model in Settings.")
         repository.update(idea.copy(status = IdeaStatus.PROCESSING, error = null))
         val summarizer = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
-        val startedAt = SystemClock.elapsedRealtime()
+        val modelLabel = ModelFiles.shortLabel(name)
         try {
             if (idea.isMerged) {
                 // Sources deleted since the merge are left out.
@@ -265,15 +282,29 @@ class IdeaProcessor private constructor(context: Context) {
                     .mapNotNull { repository.find(it) }
                     .filter { it.transcript.isNotBlank() }
                     .map { Note(it.id, it.createdAt, it.transcript) }
-                val result = summarizer.merge(notes)
-                val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+                val (result, elapsedMs) = measured(
+                    row = { merged ->
+                        Run(
+                            ideaId = id,
+                            step = Step.MERGE,
+                            model = modelLabel,
+                            backend = summarizer.backendUsed.orEmpty(),
+                            input = "${merged?.used?.size ?: notes.size}/${notes.size} notes",
+                            audioMs = idea.durationMs,
+                            loadMs = summarizer.loadMs,
+                            inputChars = (merged?.used ?: notes).sumOf { it.text.length },
+                            outputChars = merged?.document?.length,
+                        )
+                    },
+                ) { summarizer.merge(notes) }
+                val seconds = elapsedMs / 1000
                 val latest = repository.find(id) ?: return
                 repository.update(
                     latest.copy(
                         transcript = Prompts.notesText(result.used),
                         transcriptSource = "${result.used.size}/${notes.size} notes",
                         documentMd = result.document,
-                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}s",
+                        documentSource = "$modelLabel · ${summarizer.backendUsed} · ${seconds}s",
                         status = IdeaStatus.DONE,
                         error = null,
                     )
@@ -281,14 +312,28 @@ class IdeaProcessor private constructor(context: Context) {
             } else {
                 // Only unsorted notes are sorted, so a folder the user chose is kept.
                 val folders = if (idea.folder == null) repository.folders() else null
-                val summary = summarizer.summarize(idea.transcript, folders)
-                val seconds = (SystemClock.elapsedRealtime() - startedAt) / 1000
+                val (summary, elapsedMs) = measured(
+                    row = { result ->
+                        Run(
+                            ideaId = id,
+                            step = Step.DOCUMENT,
+                            model = modelLabel,
+                            backend = summarizer.backendUsed.orEmpty(),
+                            input = "transcript",
+                            audioMs = idea.durationMs,
+                            loadMs = summarizer.loadMs,
+                            inputChars = idea.transcript.length,
+                            outputChars = result?.document?.length,
+                        )
+                    },
+                ) { summarizer.summarize(idea.transcript, folders) }
+                val seconds = elapsedMs / 1000
                 val latest = repository.find(id) ?: return
                 repository.update(
                     latest.copy(
                         folder = latest.folder ?: summary.folder,
                         documentMd = summary.document,
-                        documentSource = "${ModelFiles.shortLabel(name)} · ${summarizer.backendUsed} · ${seconds}s",
+                        documentSource = "$modelLabel · ${summarizer.backendUsed} · ${seconds}s",
                         status = IdeaStatus.DONE,
                         error = null,
                     )
@@ -301,7 +346,35 @@ class IdeaProcessor private constructor(context: Context) {
         }
     }
 
-    private fun whisper(): Pair<Transcriber, String> {
+    /**
+     * Runs one step under a [StepMeter] and appends it to the [RunLog], failed steps included.
+     * [row] gets the step's result (null if it failed). Returns the result and its time in ms.
+     */
+    private suspend fun <T> measured(row: (T?) -> Run, block: suspend () -> T): Pair<T, Long> {
+        val meter = StepMeter(appContext)
+        val startedAt = System.currentTimeMillis()
+        val result = try {
+            meter.measure(block)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log(meter.fill(row(null), startedAt).copy(error = e.message ?: e.javaClass.simpleName))
+            throw e
+        }
+        log(meter.fill(row(result), startedAt))
+        return result to meter.totalMs
+    }
+
+    /** A log that cannot be written must not fail the idea. */
+    private suspend fun log(run: Run) {
+        try {
+            RunLog.append(appContext, run)
+        } catch (e: IOException) {
+            // Measurements are optional.
+        }
+    }
+
+    private fun whisper(): Pair<WhisperTranscriber, String> {
         val name = settings.whisperModel.value
             ?: throw TranscriptionException("Choose a Whisper model in Settings.")
         return WhisperTranscriber(

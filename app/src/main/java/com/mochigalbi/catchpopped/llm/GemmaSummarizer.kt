@@ -1,6 +1,7 @@
 package com.mochigalbi.catchpopped.llm
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -89,11 +90,19 @@ class GemmaSummarizer(
     var backendUsed: String? = null
         private set
 
+    /** Model load time of the last run. For the run log. */
+    var loadMs: Long? = null
+        private set
+
     private suspend fun <T> withModel(block: (LlmInference) -> T): T = withContext(Dispatchers.Default) {
         if (!model.isFile) throw SummaryException("LLM model file not found: ${model.name}")
         // GPU only while testing, so failures are visible. Set BACKEND to CPU to undo.
+        val loadStartedAt = SystemClock.elapsedRealtime()
         val llm = try {
-            load(BACKEND).also { backendUsed = BACKEND.name }
+            load(BACKEND).also {
+                backendUsed = BACKEND.name
+                loadMs = SystemClock.elapsedRealtime() - loadStartedAt
+            }
         } catch (e: Exception) {
             throw SummaryException("Could not load the LLM on ${BACKEND.name}: ${e.message}")
         }
