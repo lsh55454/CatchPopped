@@ -40,12 +40,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.mochigalbi.catchpopped.data.Idea
-import com.mochigalbi.catchpopped.data.IdeaRepository
-import com.mochigalbi.catchpopped.data.IdeaStatus
-import com.mochigalbi.catchpopped.pipeline.IdeaProcessor
 import com.mochigalbi.catchpopped.recording.RecordingService
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 @Composable
@@ -56,20 +53,20 @@ fun RecordScreen(onDone: () -> Unit) {
     }
 }
 
-/** File recording: saves a WAV file, which is denoised and transcribed after saving. */
+/**
+ * File recording: saves a WAV file, which is denoised and transcribed after saving.
+ * [RecordingService] does the saving, so its notification's Save and Cancel work the same;
+ * the screen closes when the recording ends either way.
+ */
 @Composable
 private fun FileRecording(onDone: () -> Unit) {
     val context = LocalContext.current
-    val repository = remember { IdeaRepository.get(context) }
-    val processor = remember { IdeaProcessor.get(context) }
 
     val level by RecordingService.level.collectAsState()
     val started by RecordingService.started.collectAsState()
 
     val id = remember { System.currentTimeMillis() }
     val file = remember { File(File(context.filesDir, "audio"), "$id.raw.wav") }
-    // Set when the recording is saved, so leaving the screen does not delete it.
-    val kept = remember { booleanArrayOf(false) }
 
     var elapsedMs by remember { mutableLongStateOf(0L) }
 
@@ -87,16 +84,14 @@ private fun FileRecording(onDone: () -> Unit) {
         }
     }
 
+    // Leaving the screen without saving discards the recording; after Save this does nothing.
     DisposableEffect(Unit) {
-        onDispose {
-            if (!kept[0]) {
-                RecordingService.stopRecording(context)
-                file.delete()
-            }
-        }
+        onDispose { RecordingService.cancel(context, id) }
     }
     LaunchedEffect(Unit) {
-        RecordingService.startRecording(context, file)
+        RecordingService.startRecording(context, id, file)
+        RecordingService.ended.first { it == id }
+        onDone()
     }
     LaunchedEffect(started) {
         if (started == true) runTimer { elapsedMs = it }
@@ -110,24 +105,9 @@ private fun FileRecording(onDone: () -> Unit) {
         },
         elapsedMs = elapsedMs,
         level = level,
-        canSave = started == true && elapsedMs > 500,
+        canSave = started == true && elapsedMs > RecordingService.MIN_RECORDING_MS,
         onCancel = onDone,
-        onSave = {
-            RecordingService.stopRecording(context)
-            kept[0] = true
-            repository.add(
-                Idea(
-                    id = id,
-                    createdAt = id,
-                    durationMs = elapsedMs,
-                    transcript = "",
-                    audioPath = file.absolutePath,
-                    status = IdeaStatus.PROCESSING,
-                )
-            )
-            processor.process(id)
-            onDone()
-        },
+        onSave = { RecordingService.save(context, id) },
     ) {
         if (started == false) {
             Text(
