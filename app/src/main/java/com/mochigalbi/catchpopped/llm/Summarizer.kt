@@ -19,6 +19,13 @@ interface Summarizer {
     /** Merges as many of the newest [notes] as fit into one document. */
     suspend fun merge(notes: List<Note>): MergeResult
 
-    /** Writes hashtags for each note, reusing [tagsInUse] and tags made along the way. */
-    suspend fun tagAll(notes: List<Note>, tagsInUse: List<String>): Map<Long, List<String>>
+    /**
+     * Writes hashtags for each note, reusing [tagsInUse] and tags made along the way.
+     * [onProgress] gets the notes done and the total, before the first and after each one.
+     */
+    suspend fun tagAll(
+        notes: List<Note>,
+        tagsInUse: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): Map<Long, List<String>>
 }

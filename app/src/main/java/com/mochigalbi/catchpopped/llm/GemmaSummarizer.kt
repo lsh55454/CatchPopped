@@ -51,12 +51,18 @@ class GemmaSummarizer(
         return "# $title\n" + document
     }
 
-    override suspend fun tagAll(notes: List<Note>, tagsInUse: List<String>): Map<Long, List<String>> =
+    override suspend fun tagAll(
+        notes: List<Note>,
+        tagsInUse: List<String>,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ): Map<Long, List<String>> =
         withModel { llm ->
             val known = tagsInUse.toMutableList()
             val result = mutableMapOf<Long, List<String>>()
-            for (note in notes.sortedBy { it.createdAt }) {
+            onProgress(0, notes.size)
+            for ((index, note) in notes.sortedBy { it.createdAt }.withIndex()) {
                 val tags = pickTags(llm, note.text, known)
+                onProgress(index + 1, notes.size)
                 if (tags.isEmpty()) continue
                 result[note.id] = tags
                 known += tags.filter { it !in known }

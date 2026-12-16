@@ -1,5 +1,6 @@
 package com.mochigalbi.catchpopped.pipeline
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -20,11 +21,13 @@ import kotlinx.coroutines.launch
 
 /**
  * Keeps the process and CPU alive while [IdeaProcessor] works (screen off, app in the
- * background). Does no work itself; stops when [IdeaProcessor.active] turns false.
+ * background), and shows the current step in its notification.
+ * Does no work itself; stops when [IdeaProcessor.active] turns false.
  */
 class ProcessingService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val processor by lazy { IdeaProcessor.get(this) }
     private var watcher: Job? = null
     private var lastStartId = 0
     private var wakeLock: PowerManager.WakeLock? = null
@@ -40,7 +43,11 @@ class ProcessingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Must be called first: the system kills the app if a started foreground service
         // does not call startForeground in time.
-        startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        startForeground(
+            NOTIFICATION_ID,
+            notification(processor.progress.value),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+        )
         lastStartId = startId
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
@@ -49,9 +56,17 @@ class ProcessingService : Service() {
         }
         if (watcher == null) {
             watcher = scope.launch {
-                // stopSelf(id) is ignored if a newer start arrived in the meantime.
-                IdeaProcessor.get(this@ProcessingService).active.collect { active ->
-                    if (!active) stopSelf(lastStartId)
+                launch {
+                    // stopSelf(id) is ignored if a newer start arrived in the meantime.
+                    processor.active.collect { active ->
+                        if (!active) stopSelf(lastStartId)
+                    }
+                }
+                val manager = getSystemService(NotificationManager::class.java)
+                processor.progress.collect { progress ->
+                    // Empty means the work ended and the service is stopping; posting then
+                    // could leave the notification behind.
+                    if (progress.isNotEmpty()) manager.notify(NOTIFICATION_ID, notification(progress))
                 }
             }
         }
@@ -73,20 +88,31 @@ class ProcessingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun notification() = NotificationCompat.Builder(this, CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-        .setContentTitle("Processing ideas")
-        .setContentText("Results appear in the list when done.")
-        .setOngoing(true)
-        .setContentIntent(
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE,
+    /** Shows the oldest running step, with a progress bar. */
+    private fun notification(progress: Map<Long, IdeaProcessor.Progress>): Notification {
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this,
+                    0,
+                    Intent(this, MainActivity::class.java),
+                    PendingIntent.FLAG_IMMUTABLE,
+                )
             )
-        )
-        .build()
+        val current = progress.values.firstOrNull()
+            ?: return builder.setContentTitle("Processing ideas").build()
+        val counted = current.total > 0
+        return builder
+            .setContentTitle(if (counted) "${current.step} · ${current.done}/${current.total}" else current.step)
+            .setContentText(
+                if (progress.size > 1) "${progress.size} tasks running" else "Results appear in the list when done."
+            )
+            .setProgress(current.total, current.done, !counted)
+            .build()
+    }
 
     companion object {
         private const val CHANNEL_ID = "processing"

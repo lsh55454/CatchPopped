@@ -33,6 +33,8 @@ class WhisperTranscriber(
     private val model: File,
     private val language: String = "ko",
     val threads: Int = 4,
+    /** Called with the windows done and the total, before the first and after each one. */
+    private val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ) : Transcriber {
 
     /** Speech left after silences are cut, from the last run. For the run log. */
@@ -63,11 +65,14 @@ class WhisperTranscriber(
         if (handle == 0L) throw TranscriptionException("Could not load the Whisper model: ${model.name}")
         try {
             val pieces = mutableListOf<String>()
-            for (window in windows(chunks)) {
+            val windows = windows(chunks)
+            onProgress(0, windows.size)
+            for ((index, window) in windows.withIndex()) {
                 ensureActive()
                 val bytes = WhisperNative.transcribe(handle, join(audio.samples, window), language, threads)
                     ?: throw TranscriptionException("Whisper failed while transcribing.")
                 pieces += String(bytes, Charsets.UTF_8).trim()
+                onProgress(index + 1, windows.size)
             }
             pieces.filter { it.isNotEmpty() }.joinToString("\n")
         } finally {

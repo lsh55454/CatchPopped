@@ -26,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -47,6 +48,19 @@ class IdeaProcessor private constructor(context: Context) {
 
     /** True while any idea is being processed. [ProcessingService] stops when it turns false. */
     val active: StateFlow<Boolean> = _active.asStateFlow()
+
+    /** The step one piece of work is on. [total] is 0 when the step cannot be counted. */
+    data class Progress(val step: String, val done: Int = 0, val total: Int = 0)
+
+    private val _progress = MutableStateFlow<Map<Long, Progress>>(emptyMap())
+
+    /** Steps of the running work by [launchFor] key, oldest first. For the notification. */
+    val progress: StateFlow<Map<Long, Progress>> = _progress.asStateFlow()
+
+    /** Called from any thread. */
+    private fun report(key: Long, step: String, done: Int = 0, total: Int = 0) {
+        _progress.update { it + (key to Progress(step, done, total)) }
+    }
 
     /**
      * Transcribes the recording with Whisper, then writes the document if an LLM is selected.
@@ -173,9 +187,12 @@ class IdeaProcessor private constructor(context: Context) {
             .map { Note(it.id, it.createdAt, it.transcript) }
         if (notes.isEmpty()) return@launchFor
         _tagging.value = true
+        report(TAG_JOB_ID, "Writing hashtags")
         try {
             val tags = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
-                .tagAll(notes, emptyList())
+                .tagAll(notes, emptyList()) { done, total ->
+                    report(TAG_JOB_ID, "Writing hashtags", done, total)
+                }
             for ((ideaId, ideaTags) in tags) {
                 repository.find(ideaId)?.let { repository.update(it.copy(tags = ideaTags)) }
             }
@@ -199,6 +216,7 @@ class IdeaProcessor private constructor(context: Context) {
     private fun launchFor(id: Long, work: suspend () -> Unit) {
         if (!inProgress.add(id)) return
         _active.value = true
+        report(id, "Starting")
         ProcessingService.start(appContext)
         scope.launch {
             try {
@@ -216,6 +234,7 @@ class IdeaProcessor private constructor(context: Context) {
                 }
             } finally {
                 inProgress.remove(id)
+                _progress.update { it - id }
                 _active.value = inProgress.isNotEmpty()
             }
         }
@@ -230,13 +249,15 @@ class IdeaProcessor private constructor(context: Context) {
         var source = raw
         var cleanPath = idea.cleanAudioPath
         if (useClean) {
+            report(id, "Removing noise")
             val clean = File(raw.parentFile, "$id.clean.wav")
             withContext(Dispatchers.Default) { Denoiser.file(raw, clean) }
             source = clean
             cleanPath = clean.absolutePath
         }
 
-        val (transcriber, engineLabel) = whisper()
+        report(id, "Transcribing")
+        val (transcriber, engineLabel) = whisper { done, total -> report(id, "Transcribing", done, total) }
         val (output, elapsedMs) = measured(
             row = { result ->
                 Run(
@@ -274,6 +295,7 @@ class IdeaProcessor private constructor(context: Context) {
         val name = settings.llmModel.value
             ?: throw IllegalStateException("Choose a document model in Settings.")
         repository.update(idea.copy(status = IdeaStatus.PROCESSING, error = null))
+        report(id, if (idea.isMerged) "Combining notes" else "Writing document")
         val summarizer = GemmaSummarizer(appContext, File(ModelFiles.dir(appContext), name))
         val modelLabel = ModelFiles.shortLabel(name)
         try {
@@ -375,7 +397,7 @@ class IdeaProcessor private constructor(context: Context) {
         }
     }
 
-    private fun whisper(): Pair<WhisperTranscriber, String> {
+    private fun whisper(onProgress: (done: Int, total: Int) -> Unit): Pair<WhisperTranscriber, String> {
         val name = settings.whisperModel.value
             ?: throw TranscriptionException("Choose a Whisper model in Settings.")
         return WhisperTranscriber(
@@ -383,6 +405,7 @@ class IdeaProcessor private constructor(context: Context) {
             // Fixed to English: recordings for the final demo are in English, and a
             // fixed language is more accurate than auto-detection.
             language = "en",
+            onProgress = onProgress,
         ) to "Whisper ${ModelFiles.label(name)}"
     }
 
