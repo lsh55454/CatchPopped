@@ -64,10 +64,11 @@ object Prompts {
     fun tags(text: String, existing: List<String>): String {
         val inUse = if (existing.isEmpty()) "none" else existing.joinToString(" ") { "#$it" }
         return """
-            Write 3 hashtags for the main topics of the note below.
+            Pick 3 hashtags from this list that fit the note below:
+            #health #fitness #sleep #food #ai #tech #business #education #travel #work #money #design #app #science #music #art #sports #gaming #social #productivity
             Hashtags already in use: $inUse
-            If one of them fits, reuse it exactly. Otherwise make a new one of 1 or 2 English words joined by "-".
-            Answer with the 3 hashtags only, on one line, separated by spaces, each starting with #.
+            You may reuse a hashtag from "already in use" or pick from the list above. Only create a new single word if nothing fits.
+            Answer with the 3 hashtags only, on one line, separated by spaces.
         """.trimIndent() + "\n" + DATA_RULE + "\n\n" + tagged("note", text)
     }
 
